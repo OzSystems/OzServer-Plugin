@@ -59,6 +59,10 @@ public sealed class DepartureAuthority
 
     static readonly TimeSpan SettledKept = TimeSpan.FromMinutes(5);
     readonly ConcurrentDictionary<string, Settled> _settled = new(StringComparer.OrdinalIgnoreCase);
+
+    // The flights whose take-off is logged, and when. The server goes on naming a flight for half a
+    // minute after it departs, and each answer would have it logged again.
+    readonly ConcurrentDictionary<string, DateTime> _takenOff = new(StringComparer.OrdinalIgnoreCase);
     DateTime _connectedAt = DateTime.MinValue;
 
     public DepartureAuthority(OzServerOwnershipTracker tracker)
@@ -70,6 +74,7 @@ public sealed class DepartureAuthority
             _answer = new();
             _written.Clear();
             _settled.Clear();
+            _takenOff.Clear();
         };
         _timer = new System.Threading.Timer(_ => OnUiThread(Report), null, Interval, Interval);
     }
@@ -101,8 +106,14 @@ public sealed class DepartureAuthority
                     if (!Waiting(fdr) || !DepartureRules.HasRules(fdr.DepAirport) || Airborne(fdr))
                         continue;
                     var (choice, _, source) = DepartureHandoff.Receiver(fdr, _tracker);
-                    if (choice?.Sector != null)
-                        flights.Add(new OzServerDepartureDto { Callsign = fdr.Callsign, Sector = choice.Sector, Source = source });
+                    if (choice?.Sector == null)
+                        continue;
+                    var onStrip = OzStripsBridge.DepartureFrequency(fdr, out var hasStrip);
+                    flights.Add(new OzServerDepartureDto
+                    {
+                        Callsign = fdr.Callsign, Sector = choice.Sector, Source = source, DepAirport = fdr.DepAirport,
+                        Strip = onStrip != null ? "frequency" : hasStrip ? "no_frequency" : "none"
+                    });
                 }
             }
             _ = SendAsync(flights);
@@ -142,8 +153,12 @@ public sealed class DepartureAuthority
     void Remember(IEnumerable<OzServerDepartureAuthorityDto> departures)
     {
         var now = DateTime.UtcNow;
+        foreach (var old in _takenOff.Where(t => now - t.Value > SettledKept).ToList())
+            _takenOff.TryRemove(old.Key, out _);
         foreach (var to in departures)
         {
+            if (_takenOff.ContainsKey(to.Callsign))
+                continue;
             var same = _settled.TryGetValue(to.Callsign, out var last) && last.To.Sector == to.Sector && last.To.ControllerCallsign == to.ControllerCallsign;
             _settled[to.Callsign] = new Settled { To = to, Since = same ? last!.Since : now, LastNamed = now };
         }
@@ -177,7 +192,8 @@ public sealed class DepartureAuthority
         if (fdr.ATD != DateTime.MaxValue)
         {
             if (!Off && !string.IsNullOrEmpty(fdr.Callsign) && _settled.TryRemove(fdr.Callsign, out var settled)
-                && DepartureWatch.IsTakeOff(fdr.ATD, _connectedAt, DateTime.UtcNow))
+                && DepartureWatch.IsTakeOff(fdr.ATD, _connectedAt, DateTime.UtcNow)
+                && _takenOff.TryAdd(fdr.Callsign, DateTime.UtcNow))
             {
                 var takeOff = new TakeOff(settled, fdr.ControllingSector?.Name, DateTime.UtcNow);
                 OnUiThread(() => Departed(fdr, takeOff));

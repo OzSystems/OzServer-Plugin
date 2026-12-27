@@ -4,6 +4,26 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [Unreleased]
+
+## [0.5.2] - 2026-12-27
+
+### Added
+
+- **The Handoff window hands to whoever is covering a sector.** Pick INL while Isa is extending over
+  it, and the aircraft goes to BN-ISA_CTR. It lists the same sectors as vatSys's own. A subsector
+  shows as online only when it isn't in the same hands as its primary, and for one that is, the
+  primary is what's pressed in for Enter. The line underneath says who owns each. Your own sectors
+  have a green tint, and offline ones are greyed out at the end.
+
+### Fixed
+
+- **False `TAS` alerts.** `TAS` now shows only when a flight has passed two waypoints more than two
+  minutes early or late, never from a projection. Legs flown on a direct, on a heading, off route,
+  holding, or more than 4,000 ft from the RFL are ignored.
+- **Flights that have already departed are no longer settled again.** After a reconnect, some were
+  treated as still waiting to depart.
+
 ## [0.5.1] - 2026-12-27
 
 ### Added

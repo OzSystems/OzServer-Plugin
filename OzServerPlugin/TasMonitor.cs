@@ -9,19 +9,21 @@ using vatsys;
 namespace OzServerPlugin;
 
 // Checks the TAS each tracked flight is flying against its flight plan, as the OzTAS plugin did,
-// and reports it to OzServer for the website's /console (TAS). A flight more than two minutes out has
+// and reports it to OzServer for the website's /console (TAS). A flight whose filed TAS looks wrong has
 // TAS shown in its label, where RAM goes (TasAlerts).
 //
-// vatSys estimates each waypoint from the flight plan's TAS. When the aircraft passes a waypoint,
-// the time it took (its ATO) is compared with the estimate vatSys made for that waypoint when the
-// previous one was passed: the difference is how far off the filed TAS is. Between waypoints the
-// aircraft's groundspeed projects the same difference ahead, so a flight drifting out is seen
-// before it reaches the next point.
+// vatSys estimates each waypoint from the flight plan's TAS. When the aircraft passes a waypoint, the
+// time it did (its ATO) is compared with the estimate vatSys made for it when the previous one was
+// passed. More than two minutes out at two waypoints, and the TAS is worth checking (TasLeg.OutBy).
+// The time the aircraft would get to the next waypoint at its groundspeed is sent for the console to
+// show, and decides nothing.
 //
 // A leg only counts if, all the way along it, the aircraft:
 //   - stayed within LevelBand of its RFL (cruising, not climbing or descending to it);
 //   - was not vectored: no heading in its label (LabelOpData "H270", "HDG 270") ...
-//   - ... and not more than OffRouteNm off the leg it was meant to be flying.
+//   - ... and not more than OffRouteNm off the leg it was meant to be flying;
+//   - was not given a direct, or any other change to the leg;
+//   - was not holding.
 // A leg that breaks any of them is not counted when its waypoint is passed, late or not.
 //
 // Only flights this controller tracks, so each flight is reported by one client: the one
@@ -35,27 +37,8 @@ public sealed class TasMonitor
     // A heading in the label: H270, HDG 270, LH090, RH 180.
     static readonly Regex HeadingInLabel = new(@"(?<![A-Z])(?:HDG|LH|RH|H)\s?[0-3]\d{2}(?!\d)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    sealed class Leg
-    {
-        public int Overflown = int.MinValue;
-        // The waypoint being flown to, and vatSys's TAS-based estimate for it when the last one was passed.
-        public string? Waypoint;
-        public DateTime? Eto;
-        // When the leg began (the ATO of the waypoint it starts from), and the TAS it is timed at:
-        // what the console's recommended TAS is worked out from.
-        public DateTime? Start;
-        public int? Tas;
-        // Why this leg will not count, once anything has broken it.
-        public string? Spoiled;
-        // A hold on the leg, or at its start: late by the hold, which says nothing of the TAS.
-        public bool Held;
-        // Last was the waypoint just passed, by a leg with no hold: until the next one is passed.
-        public bool LastCounts;
-        public OzServerTasResultDto? Last;
-    }
-
     readonly OzServerApiClient _api = new();
-    readonly Dictionary<string, Leg> _legs = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, TasLeg> _legs = new(StringComparer.OrdinalIgnoreCase);
     readonly TasAlerts _alerts = new();
     readonly Timer _timer;
     int _running;
@@ -84,7 +67,7 @@ public sealed class TasMonitor
             return;
         try
         {
-            var checks = new Dictionary<string, TasAlertRule.Check>(StringComparer.OrdinalIgnoreCase);
+            var checks = new Dictionary<string, TasAlerts.Check>(StringComparer.OrdinalIgnoreCase);
             var flights = Check(checks);
             // Before the report, and whether or not OzServer answers it.
             _alerts.Update(checks);
@@ -111,20 +94,26 @@ public sealed class TasMonitor
         {
             foreach (var c in carried)
             {
-                if (!_legs.TryGetValue(c.Callsign, out var leg) || leg.Eto != null
-                    || !string.Equals(leg.Waypoint, c.Waypoint, StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                leg.Eto = c.Eto.ToUniversalTime();
-                leg.Start = c.LegStart?.ToUniversalTime();
-                leg.Tas = c.LegTas ?? leg.Tas;
-                leg.Spoiled ??= c.LegSpoiled;
-                leg.Last ??= c.Last;
+                if (_legs.TryGetValue(c.Callsign, out var leg)
+                    && string.Equals(leg.Next, c.Waypoint, StringComparison.OrdinalIgnoreCase))
+                    leg.TakeOver(c.Eto.ToUniversalTime(), c.LegStart?.ToUniversalTime(), c.LegTas, c.LegSpoiled, Result(c.Last), Result(c.Previous));
             }
         }
     }
 
-    List<OzServerTasFlightDto> Check(Dictionary<string, TasAlertRule.Check> checks)
+    static TasLeg.Result? Result(OzServerTasResultDto? dto) => dto == null ? null : new TasLeg.Result
+    {
+        Waypoint = dto.Waypoint, Eto = dto.Eto.ToUniversalTime(), Ato = dto.Ato.ToUniversalTime(),
+        Start = dto.Start?.ToUniversalTime(), Tas = dto.Tas
+    };
+
+    static OzServerTasResultDto? Dto(TasLeg.Result? result) => result == null ? null : new OzServerTasResultDto
+    {
+        Waypoint = result.Waypoint, Eto = result.Eto, Ato = result.Ato, DeltaSeconds = result.DeltaSeconds,
+        Start = result.Start, Tas = result.Tas
+    };
+
+    List<OzServerTasFlightDto> Check(Dictionary<string, TasAlerts.Check> checks)
     {
         var now = DateTime.UtcNow;
         var flights = new List<OzServerTasFlightDto>();
@@ -156,99 +145,68 @@ public sealed class TasMonitor
         return flights;
     }
 
-    OzServerTasFlightDto? CheckOne(FDP2.FDR fdr, DateTime now, Dictionary<string, TasAlertRule.Check> checks)
+    OzServerTasFlightDto? CheckOne(FDP2.FDR fdr, DateTime now, Dictionary<string, TasAlerts.Check> checks)
     {
         if (SectorLocator.LiveTrack(fdr) is not { LatLong: { } position } track)
             return null;
         var route = fdr.ParsedRoute.ToList();
-        var overflown = fdr.ParsedRoute.OverflownIndex;
-        var next = NextWaypoint(route, overflown);
+        var indexes = Waypoints(route);
+        var waypoints = indexes.Select(i => new TasLeg.Waypoint
+        {
+            Name = route[i].Intersection.Name ?? "",
+            Ato = Time(route[i].ATO),
+            // An estimate a controller entered (IsPETO) leaves vatSys's own, TAS-based one in SETO.
+            Eto = Time(route[i].IsPETO ? route[i].SETO : route[i].ETO)
+        }).ToList();
+        var (passed, next) = TasLeg.Position(waypoints);
         if (next < 0)
             return null;
 
-        Leg leg;
+        TasLeg leg;
         lock (_legs)
         {
             if (!_legs.TryGetValue(fdr.Callsign, out leg!))
-                _legs[fdr.Callsign] = leg = new Leg();
+                _legs[fdr.Callsign] = leg = new TasLeg();
         }
 
-        if (leg.Overflown != overflown)
-        {
-            // A waypoint passed since the last check: the leg to it is done.
-            // (Or only a sector boundary, which vatSys counts as a point of the route too.)
-            if (route[next].Intersection?.Name != leg.Waypoint)
-                leg.LastCounts = false;
-            if (leg.Overflown != int.MinValue && leg.Waypoint != null && leg.Eto is { } eto)
-            {
-                var passed = route.Take(overflown + 1).LastOrDefault(s => s.Intersection?.Name == leg.Waypoint && Time(s.ATO) != null);
-                if (passed != null && leg.Spoiled == null)
-                {
-                    var ato = Time(passed.ATO)!.Value;
-                    leg.Last = new OzServerTasResultDto
-                    {
-                        Waypoint = leg.Waypoint, Eto = eto, Ato = ato, DeltaSeconds = (int)Math.Round((ato - eto).TotalSeconds),
-                        Start = leg.Start, Tas = leg.Tas
-                    };
-                    leg.LastCounts = !leg.Held;
-                }
-            }
-
-            // The next leg starts, with vatSys's estimate for its end as it stands now. A flight
-            // first seen part way along a leg has no estimate of its own - it may no longer be the
-            // TAS-based one - and takes over the one OzServer kept from whoever reported the flight
-            // before (TakeOver); with none kept, it waits for the next waypoint.
-            var target = route[next];
-            leg.Waypoint = target.Intersection?.Name;
-            // An estimate a controller entered (IsPETO) leaves vatSys's own, TAS-based one in SETO.
-            leg.Eto = leg.Overflown == int.MinValue ? null : Time(target.IsPETO ? target.SETO : target.ETO);
-            leg.Start = leg.Overflown == int.MinValue || overflown < 0 ? null : Time(route[overflown].ATO) ?? now;
-            leg.Tas = fdr.TAS > 0 ? fdr.TAS : null;
-            leg.Spoiled = null;
-            leg.Held = false;
-            leg.Overflown = overflown;
-        }
+        int? tas = fdr.TAS > 0 ? fdr.TAS : null;
+        leg.Check(waypoints, tas, now);
 
         // What breaks the leg, checked every time.
         var altitude = track.CorrectedAltitude;
+        var from = passed >= 0 ? route[indexes[passed]].Intersection.LatLong : null;
+        var to = route[indexes[next]].Intersection.LatLong;
+        var fromIndex = passed >= 0 ? indexes[passed] : 0;
         string? breaks = null;
         if (fdr.RFL > 0 && altitude != -1 && Math.Abs(altitude - fdr.RFL) > LevelBand)
             breaks = "level";
         else if (!string.IsNullOrEmpty(fdr.LabelOpData) && HeadingInLabel.IsMatch(fdr.LabelOpData))
             breaks = "vectored";
-        else if (OffRoute(route, overflown, next, position) is { } off && off > OffRouteNm)
+        else if (from != null && OffLegNm(from, to, position) > OffRouteNm)
             breaks = "off_route";
-        leg.Spoiled ??= breaks;
-        leg.Held |= FdrSync.Holds(route).Keys.Any(fix => fix >= overflown && fix <= next);
+        // Late by the hold, which says nothing of the TAS.
+        else if (FdrSync.Holds(route).Keys.Any(fix => fix >= fromIndex && fix <= indexes[next]))
+            breaks = "holding";
+        leg.Break(breaks);
 
-        // Where the aircraft will be at its groundspeed, against the estimate.
+        // Where the aircraft will be at its groundspeed, against the estimate. For the console to show.
         DateTime? projected = null;
-        // Not once the route has been changed to go somewhere else first: the estimate is for a
-        // waypoint no longer next.
-        if (leg.Eto != null && track.GroundSpeed > 50 && route[next].Intersection?.Name == leg.Waypoint && route[next].Intersection?.LatLong is { } end)
-            projected = now + TimeSpan.FromHours(DistanceNm(position, end) / track.GroundSpeed);
+        if (leg.Eto != null && track.GroundSpeed > 50)
+            projected = now + TimeSpan.FromHours(DistanceNm(position, to) / track.GroundSpeed);
 
-        int? tas = fdr.TAS > 0 ? fdr.TAS : null;
-        int? projectedDelta = projected is { } p && leg.Eto is { } e ? (int)Math.Round((p - e).TotalSeconds) : null;
-        checks[fdr.Callsign] = new TasAlertRule.Check
-        {
-            Projected = leg.Spoiled == null && !leg.Held ? projectedDelta : null,
-            ProjectedTas = leg.Tas,
-            AtLastWaypoint = leg.LastCounts ? leg.Last?.DeltaSeconds : null,
-            LastTas = leg.Last?.Tas,
-            Tas = tas
-        };
+        checks[fdr.Callsign] = new TasAlerts.Check { OutBy = leg.OutBy(tas), Tas = tas, Leg = leg };
 
         return new OzServerTasFlightDto
         {
             Callsign = fdr.Callsign,
-            Waypoint = leg.Waypoint,
+            Waypoint = leg.Next,
             Eto = leg.Eto,
             LegStart = leg.Eto != null ? leg.Start : null,
             LegTas = leg.Eto != null ? leg.Tas : null,
             Projected = projected,
-            ProjectedDeltaSeconds = projectedDelta,
-            Last = leg.Last,
+            ProjectedDeltaSeconds = projected is { } p && leg.Eto is { } e ? (int)Math.Round((p - e).TotalSeconds) : null,
+            Last = Dto(leg.Last),
+            Previous = Dto(leg.Previous),
             // Whether this leg still counts, and why not if it does not.
             Status = breaks ?? leg.Spoiled ?? (leg.Eto == null ? "waiting" : "monitoring"),
             LegSpoiled = leg.Spoiled,
@@ -259,39 +217,33 @@ public sealed class TasMonitor
         };
     }
 
-    // The next point of the route to be flown: a real waypoint, not a sector crossing or a trial.
-    static int NextWaypoint(List<FDP2.FDR.ExtractedRoute.Segment> route, int overflown)
+    // The indexes of the route's real waypoints: not the points vatSys adds where the aircraft is
+    // (APRUPR), sector crossings or trials.
+    internal static List<int> Waypoints(List<FDP2.FDR.ExtractedRoute.Segment> route) =>
+        Enumerable.Range(0, route.Count)
+            .Where(i => route[i]?.Intersection?.LatLong != null && route[i].Type == FDP2.FDR.ExtractedRoute.Segment.SegmentTypes.WAYPOINT)
+            .ToList();
+
+    // How far, in nautical miles, a position is off the great circle from one point to another, or
+    // from the nearer end when it is not between them.
+    internal static double OffLegNm(Coordinate from, Coordinate to, Coordinate position)
     {
-        for (var i = Math.Max(0, overflown + 1); i < route.Count; i++)
-        {
-            var segment = route[i];
-            if (segment?.Intersection?.LatLong != null
-                && segment.Type != FDP2.FDR.ExtractedRoute.Segment.SegmentTypes.ZPOINT
-                && segment.Type != FDP2.FDR.ExtractedRoute.Segment.SegmentTypes.TRIAL)
-                return i;
-        }
-        return -1;
+        const double radius = 3440.065;
+        double length = DistanceNm(from, to) / radius, gone = DistanceNm(from, position) / radius;
+        if (length == 0 || gone == 0)
+            return gone * radius;
+        var angle = Bearing(from, position) - Bearing(from, to);
+        if (Math.Cos(angle) < 0)
+            return gone * radius;
+        var across = Math.Asin(Math.Max(-1, Math.Min(1, Math.Sin(gone) * Math.Sin(angle))));
+        var along = Math.Acos(Math.Max(-1, Math.Min(1, Math.Cos(gone) / Math.Cos(across))));
+        return along > length ? DistanceNm(to, position) : Math.Abs(across) * radius;
     }
 
-    // How far, in nautical miles, the aircraft is off the leg from the last waypoint passed to the
-    // next one. Null before the first waypoint is passed.
-    static double? OffRoute(List<FDP2.FDR.ExtractedRoute.Segment> route, int overflown, int next, Coordinate position)
+    static double Bearing(Coordinate a, Coordinate b)
     {
-        var from = route.Take(Math.Max(0, overflown + 1)).LastOrDefault(s =>
-            s?.Intersection?.LatLong != null && s.Type != FDP2.FDR.ExtractedRoute.Segment.SegmentTypes.ZPOINT)?.Intersection?.LatLong;
-        var to = route[next].Intersection?.LatLong;
-        if (from == null || to == null)
-            return null;
-
-        // Flat earth around the aircraft, longitude scaled to its latitude: plenty for a few miles.
-        var k = Math.Cos(position.Latitude * Math.PI / 180);
-        double X(Coordinate c) => (c.Longitude - position.Longitude) * k * 60;
-        double Y(Coordinate c) => (c.Latitude - position.Latitude) * 60;
-        double ax = X(from), ay = Y(from), bx = X(to), by = Y(to);
-        double dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
-        var t = length2 == 0 ? 0 : Math.Max(0, Math.Min(1, -(ax * dx + ay * dy) / length2));
-        double cx = ax + t * dx, cy = ay + t * dy;
-        return Math.Sqrt(cx * cx + cy * cy);
+        double lat1 = a.Latitude * Math.PI / 180, lat2 = b.Latitude * Math.PI / 180, dLon = (b.Longitude - a.Longitude) * Math.PI / 180;
+        return Math.Atan2(Math.Sin(dLon) * Math.Cos(lat2), Math.Cos(lat1) * Math.Sin(lat2) - Math.Sin(lat1) * Math.Cos(lat2) * Math.Cos(dLon));
     }
 
     static double DistanceNm(Coordinate a, Coordinate b)
