@@ -76,6 +76,8 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | `UiThread.cs` | Contains exceptions thrown by work the plugin runs on vatSys's UI thread, and times it |
 | `UiStallWatchdog.cs` | Logs a stalled UI thread and, every 15 minutes, vatSys's memory and handle counts |
 | `MemoryBreakdown.cs` | What those counts are made of: every window by owner and type, and what vatSys is holding |
+| `GdiBreakdown.cs` | The GDI objects by kind, and which are alike (one font, one size of bitmap) |
+| `TimerBreakdown.cs` | The running WinForms timers by whose they are, and whether what they are for has been closed |
 | `PluginWork.cs` | The plugin's own share of the work since the last memory line: handler and UI-thread time, allocation, API volume |
 | `ClosedWindowSweep.cs` | Releases the closed windows vatSys keeps registered as message filters and never collects |
 | `WeakSet.cs` | A set of vatSys flight records that does not keep them alive |
@@ -101,6 +103,8 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | --- | --- |
 | `OzServerSectorsWindow.cs` | The Owned / Planned Changes / Available–Controlled window |
 | `SectorConflictPromptWindow.cs` | vatSys-styled Accept/Reject prompt |
+| `PositionRequestPrompt.cs` | The one question for a controller's own position and what they held before a reconnect |
+| `PassedSectorsNotice.cs` | Says when a controller went offline and their sectors came here |
 | `SectorNoticeWindow.cs` | One-way notice with an OK button |
 | `SectorMessageWindow.cs` | Shared chrome for the two dialogs above |
 | `ArrivalListWindow.cs` | OzServer's Arrival List, in place of vatSys's own |
@@ -175,7 +179,7 @@ All under `{BaseUrl}/api/v1`. Every call carries `controller_cid`, `controller_c
 | `POST /sectors/{name}/request` | Request from the current owner |
 | `POST /sectors/commit` | Apply the Sectors window's staged changes in one transaction |
 | `POST /sectors/release-all` | Give up everything on a deliberate disconnect |
-| `POST /sectors/resume` | Recover sectors, and the tags to restore, after a dropped connection |
+| `POST /sectors/resume` | Recover sectors, and the tags to restore, after a dropped connection; `not_resumed` names those somebody else holds now |
 | `POST /sector-requests/{id}/accept` · `/reject` · `/cancel` | Single-request actions |
 | `POST /sector-requests/accept-batch` · `/reject-batch` | Answer several at once |
 | `POST /sector-requests/{id}/acknowledge-rejection` | Confirms a rejection was shown, which deletes it |

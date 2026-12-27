@@ -699,6 +699,12 @@ public class AfvSectorClaimer
             return;
         }
 
+        // On this session's own position the claim below comes back contested, and asks for it - even
+        // after an earlier No.
+        if (frequency.Transmit && primarySector.Equals(frequencySector) && !_tracker.IsMine(frequencySector)
+            && _tracker.ControlledByOthers.ContainsKey(frequencySector.Name))
+            _tracker.AskForPositionAgain();
+
         // Transmitting on a sector another controller holds asks whether to request it - see
         // PromptToRequestHeldSector. Checked before anything touches MMI, and whether or not
         // something else (VatpacPlugin, on this same press) has already put it there. This
@@ -925,11 +931,18 @@ public class AfvSectorClaimer
         // sector's whole group to MMI on this same press. None of it is ours.
         DeferOnUiThread(() => RemoveHeldFromMmi(sector, owner.Cid));
 
+        // One of the sectors this controller is being asked about already: the press is a Yes to all of
+        // them - see PositionRequestPrompt.
+        if (_tracker.RequestWithPosition(sector))
+            return;
+
         if (_tracker.HasPendingRequestFor(sector))
         {
             ActionLog.Log("Request", $"Transmit on {sector.Name} - already requested from {owner.Callsign}",
                 new { action = "transmit_held_already_requested", sector = sector.Name, owner = owner.Callsign, own_callsign = myCallsign });
-            RunOnUiThread(() => SectorRequested?.Invoke(sector.Name));
+            // Not for one that comes with another sector's request, which has no row of its own.
+            if (_tracker.HasPendingRequestNaming(sector))
+                RunOnUiThread(() => SectorRequested?.Invoke(sector.Name));
             return;
         }
 

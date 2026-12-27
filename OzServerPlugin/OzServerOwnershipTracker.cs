@@ -311,8 +311,16 @@ public class OzServerOwnershipTracker
         return _controlled.TryGetValue(sector.Name, out var owner) ? owner : null;
     }
 
+    // Asks for this session's own position, and what it held before a reconnect, all at once.
+    readonly PositionRequestPrompt _positionPrompt;
+    // Says when somebody went offline and their sectors came here.
+    readonly PassedSectorsNotice _passedSectors;
+
     public OzServerOwnershipTracker()
     {
+        _positionPrompt = new PositionRequestPrompt(RequestableHolder, RequestTogetherAsync);
+        _passedSectors = new PassedSectorsNotice(name => _owned.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)));
+
         MMI.SectorsControlledChanged += (_, _) => RunOnUiThread(OnMmiSectorsControlledChanged);
         // The first sync of a session comes from the resume, not from waiting for the poll timer.
         Network.Connected += (_, _) =>
@@ -358,9 +366,12 @@ public class OzServerOwnershipTracker
                     _resumeSettledSource = NewResumeSettledSource(settled: false);
             }
 
-            // A No to requesting the position is for this session only.
-            lock (_ownPositionDeclined)
-                _ownPositionDeclined.Clear();
+            // The question about this position is for this session only, and so is any answer to it.
+            RunOnUiThread(() =>
+            {
+                _positionPrompt.Reset();
+                _passedSectors.Reset();
+            });
 
             // And so is either answer about a dropped controller's sectors.
             lock (_takeDroppedGate)
@@ -1159,6 +1170,19 @@ public class OzServerOwnershipTracker
                 ActionLog.Log("Ownership",
                     $"Resumed previous session: {string.Join(", ", response.Resumed)}");
             }
+
+            // The rest went to whoever covers the airspace while this controller was away, and is
+            // theirs until they agree to give it back.
+            if (response.NotResumed.Count > 0)
+            {
+                ActionLog.Log("Ownership", $"Held before reconnecting, now with others: {string.Join(", ", response.NotResumed)}",
+                    new { action = "not_resumed", sectors = response.NotResumed.ToArray() });
+                RunOnUiThread(() =>
+                {
+                    if (Volatile.Read(ref _sessionGeneration) == generation)
+                        _positionPrompt.Offer(response.NotResumed, heldBefore: true);
+                });
+            }
         }
         catch (Exception ex)
         {
@@ -1267,6 +1291,7 @@ public class OzServerOwnershipTracker
         // Captured before the replacement: a sector this session just gained needs the owner it had
         // a moment ago, which the incoming payload no longer mentions.
         var previousControlled = _controlled;
+        var previousRequests = MyRequests;
 
         _controlled = sync.Controlled
             .Where(c => c.Owner != null)
@@ -1298,16 +1323,23 @@ public class OzServerOwnershipTracker
         // dropped WON's line, staged WON again and pressed Apply, and vatSys died of a stack
         // overflow right after the commit returned; the same gain by the poll a minute earlier,
         // queued, had gone through.
+        var passed = new List<(string Sector, string From)>();
         if (_hasBaseline)
+        {
             DeferOnUiThread(() => ReconcileMmiWithOwned(previous, current, previousControlled));
+            passed = PassedHere(previous, current, previousControlled, previousRequests);
+        }
         else
+        {
             _hasBaseline = true;
+        }
 
         // On every sync as well as on the poll tick, so sectors a resume hands back reach the scope
         // - and TagResumeRecovery, which resolves tags against MMI.SectorsControlled - without
         // waiting for the tick. That includes the baseline sync, which is when a resume lands: it
         // is not pushed into MMI as a change, but an owned sector missing from the scope is drift.
         DeferOnUiThread(RestoreOwnedToMmi);
+        DeferOnUiThread(() => AfterSync(passed));
 
         OwnedChanged?.Invoke(this, EventArgs.Empty);
 
@@ -2092,7 +2124,7 @@ public class OzServerOwnershipTracker
             }
         }
 
-        // Requested once the controller agrees (ConfirmOwnPositionRequestAsync):
+        // Requested once the controller agrees (PositionRequestPrompt, which nothing here waits for):
         //
         //   - This session's own position. It is requested, never taken: the controller working the
         //     airspace decides when it, and the aircraft in it, move.
@@ -2146,9 +2178,13 @@ public class OzServerOwnershipTracker
         var ownPosition = mineByRight.Concat(carriedWith).ToList();
         var contestedByOthers = conflicts.Where(c => !ownPosition.Contains(c) && !reliefCover.Contains(c)).ToList();
 
-        var asked = new List<OzServerSectorConflictDto>();
-        if (ownPosition.Count > 0 && await ConfirmOwnPositionRequestAsync(ownPosition))
-            asked.AddRange(ownPosition);
+        if (ownPosition.Count > 0)
+        {
+            // The conflict can be newer than the last sync, which is what the prompt reads.
+            await RefreshFromServerAsync();
+            var names = ownPosition.Select(c => c.Sector).ToList();
+            RunOnUiThread(() => _positionPrompt.Offer(names, heldBefore: false));
+        }
 
         // Laid out lead / list / question like every other popup in the plugin, with each sector
         // written out in full (SectorDescription). The message covers the whole of the sector's
@@ -2181,9 +2217,7 @@ public class OzServerOwnershipTracker
                            : "Send a request for the owned sectors?");
 
         if (contestedByOthers.Count > 0 && await AskYesNoAsync(question, "Sector already owned"))
-            asked.AddRange(contestedByOthers);
-
-        await RequestAsOneGroupAsync(asked);
+            await RequestTogetherAsync(contestedByOthers.Select(c => c.Sector).ToList());
 
         // Claimed again only when an answer added something to take: the unanswerable holders'
         // sectors this controller has just agreed to. The rest was claimed before the questions.
@@ -2369,100 +2403,6 @@ public class OzServerOwnershipTracker
         }
     }
 
-    // Own-position prompts, by the sorted sector list they ask about: open right now, and answered
-    // No this session. The claim pass reaches HandleConflictAsync again on every retry while the
-    // position stays contested (RetryUnclaimedMmiSectors), and must not stack prompts or ask again
-    // after a No. Cleared on disconnect. Guarded by themselves: the claim pass and an interactive
-    // ClaimAsync can both get here.
-    readonly HashSet<string> _ownPositionAsking = new(StringComparer.OrdinalIgnoreCase);
-    readonly HashSet<string> _ownPositionDeclined = new(StringComparer.OrdinalIgnoreCase);
-
-    // Asks before requesting this session's own position from whoever holds it. It used to be
-    // requested on logon without a word: ML-ASP_CTR connected and ML-HYD_CTR was asked for ASP and
-    // its six sub-sectors before ASP had chosen to take them. The holder still decides; this lets the
-    // controller logging on decide whether to ask.
-    async Task<bool> ConfirmOwnPositionRequestAsync(List<OzServerSectorConflictDto> ownPosition)
-    {
-        var names = ownPosition.Select(c => c.Sector).Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
-        var key = string.Join(",", names);
-
-        // Already asked for and still pending: RequestAsOneGroupAsync skips those anyway.
-        var pending = new HashSet<string>(
-            MyRequests.ByMe.Where(r => r.RejectedAt == null && r.Sector != null).Select(r => r.Sector!.Name),
-            StringComparer.OrdinalIgnoreCase);
-        if (names.All(pending.Contains))
-            return true;
-
-        lock (_ownPositionDeclined)
-        {
-            if (_ownPositionDeclined.Contains(key))
-                return false;
-        }
-        lock (_ownPositionAsking)
-        {
-            if (!_ownPositionAsking.Add(key))
-                return false;
-        }
-
-        try
-        {
-            var sectors = names
-                .Select(name => SectorsVolumes.Sectors.FirstOrDefault(s => s.Name == name))
-                .Where(s => s != null)
-                .Select(s => s!)
-                .ToList();
-            // The logon sector if it is among them, otherwise the one covering the rest.
-            var primary = sectors.FirstOrDefault(s => string.Equals(s.Callsign, PositionCallsign.Own, StringComparison.OrdinalIgnoreCase))
-                          ?? sectors.FirstOrDefault(s => sectors.All(other => other.Equals(s) || PrimaryPosition.CoveredBy(s).Any(c => c.Equals(other))))
-                          ?? sectors.FirstOrDefault();
-            var primaryName = primary?.Name ?? names.First();
-            var owners = string.Join(", ", ownPosition.Select(c => c.Owner?.Callsign)
-                .Where(callsign => !string.IsNullOrEmpty(callsign))
-                .Distinct(StringComparer.OrdinalIgnoreCase));
-            if (owners.Length == 0)
-                owners = "another controller";
-
-            var subSectors = ownPosition.Where(c => !string.Equals(c.Sector, primaryName, StringComparison.OrdinalIgnoreCase)).ToList();
-            var nl = Environment.NewLine;
-            var message = (subSectors.Count > 0
-                              ? $"{primaryName} and its sub-sectors are owned by {owners}."
-                              : $"{primaryName} is owned by {owners}.")
-                          + nl + nl
-                          + "Owned:" + nl
-                          + string.Join(nl, ownPosition.Select(c => SectorDescription.DescribeWithOwner(c.Sector, c.Owner?.Callsign)))
-                          + nl + nl
-                          + $"Request {primaryName} Sector from {owners}?";
-
-            var answer = await AskYesNoAsync(message, "Your position is owned", "Request Sectors", "No");
-
-            ActionLog.Log("Ownership",
-                answer
-                    ? $"Requesting {primaryName} from {owners} - confirmed"
-                    : $"Not requesting {primaryName} from {owners} - declined",
-                new
-                {
-                    action = answer ? "own_position_request_confirmed" : "own_position_request_declined",
-                    sector = primaryName,
-                    sectors = names.ToArray(),
-                    owners,
-                    own_callsign = Network.Me?.Callsign
-                });
-
-            if (!answer)
-            {
-                lock (_ownPositionDeclined)
-                    _ownPositionDeclined.Add(key);
-            }
-            return answer;
-        }
-        finally
-        {
-            lock (_ownPositionAsking)
-                _ownPositionAsking.Remove(key);
-        }
-    }
-
     static bool HeldByItsOwnController(OzServerSectorConflictDto conflict)
     {
         var owner = conflict.Owner?.Callsign;
@@ -2478,31 +2418,51 @@ public class OzServerOwnershipTracker
         return sector != null && PrimaryPosition.CoveredBy(sector).Any(covered => covered.Name == name);
     }
 
+    // Who a sector this controller should have back can be requested from, for PositionRequestPrompt;
+    // null when there is nobody to ask. The rules are HandleConflictAsync's: not somebody who cannot
+    // answer, not the sector's own controller, and not an FMP's relief cover.
+    string? RequestableHolder(string name)
+    {
+        if (!_controlled.TryGetValue(name, out var owner) || owner.Unanswerable || PrimaryPosition.IsFlowCallsign(owner.Callsign))
+            return null;
+        var sector = SectorsVolumes.Sectors.FirstOrDefault(s => s.Name == name);
+        if (sector == null || string.Equals(sector.Callsign, owner.Callsign, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return HasPendingRequestFor(sector) ? null : owner.Callsign;
+    }
+
     // Requests every sector as one group, so each holder is asked once about the whole thing rather
     // than once per sector - as an Apply in the Sectors window does.
+    //
+    // Only the sectors at the top of it are named. Accepting a request hands over everything under the
+    // sector that the holder has (the backend's transferRequest), so naming those as well would only
+    // list them twice in the holder's Sectors window, and turn one refusal into many.
     //
     // Skips anything already requested and still pending. The conflict can recur while the request
     // waits (another VSCS press, a re-grant into MMI from another plugin), and the backend refuses
     // a second request for the same sector from the same requester.
-    async Task RequestAsOneGroupAsync(IEnumerable<OzServerSectorConflictDto> conflicts)
+    async Task RequestTogetherAsync(IReadOnlyList<string> wanted)
     {
-        var pending = new HashSet<string>(
-            MyRequests.ByMe.Where(r => r.RejectedAt == null && r.Sector != null).Select(r => r.Sector!.Name),
-            StringComparer.OrdinalIgnoreCase);
+        var controlled = _controlled;
+        string? Holder(string name) => controlled.TryGetValue(name, out var owner) ? owner.Callsign : null;
 
-        var names = conflicts
-            .Select(c => c.Sector)
-            .Where(name => !pending.Contains(name))
-            .Where(name => SectorsVolumes.Sectors.Any(s => s.Name == name))
+        var sectors = wanted
             .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(name => SectorsVolumes.Sectors.FirstOrDefault(s => s.Name == name))
+            .Where(s => s != null && !HasPendingRequestFor(s))
+            .Select(s => s!)
+            .ToList();
+        var names = sectors
+            .Where(s => !sectors.Any(other => !other.Equals(s)
+                                              && string.Equals(Holder(other.Name), Holder(s.Name), StringComparison.OrdinalIgnoreCase)
+                                              && Covers(other.Name, s.Name)))
+            .Select(s => s.Name)
             .ToList();
 
         if (names.Count == 0)
             return;
 
-        var owners = string.Join(", ", conflicts
-            .Where(c => names.Contains(c.Sector, StringComparer.OrdinalIgnoreCase))
-            .Select(c => c.Owner?.Callsign)
+        var owners = string.Join(", ", names.Select(Holder)
             .Where(callsign => !string.IsNullOrEmpty(callsign))
             .Distinct(StringComparer.OrdinalIgnoreCase));
 
@@ -2518,17 +2478,65 @@ public class OzServerOwnershipTracker
                     action = "request_contested_group",
                     requested = response.Result.Requested.ToArray(),
                     failed = response.Result.Failed.ToArray(),
+                    covering = sectors.Select(s => s.Name).ToArray(),
                     owners,
                     own_callsign = Network.Me?.Callsign
                 });
 
-            // The sync in the response is not applied here: every path into HandleConflictAsync
-            // ends with its own refresh.
+            // At once, so a Transmit press on another of them finds the request pending rather than
+            // asking about that sector by itself.
+            if (response.Sync != null)
+                await ApplySyncGatedAsync(response.Sync);
+            else
+                await RefreshFromServerAsync();
         }
         catch (Exception ex)
         {
             OzErrors.Add(new Exception($"Couldn't request {string.Join(", ", names)} on OzServer: {ex.Message}", ex), "OzServer");
         }
+    }
+
+    // A Transmit press on a sector the open question lists answers it, for all of them. False when it
+    // is not one of them. UI thread.
+    public bool RequestWithPosition(SectorsVolumes.Sector sector) => _positionPrompt.Send(sector.Name);
+
+    // Transmit was pressed on this session's own position while somebody else holds it: the claim that
+    // follows asks again, whatever was answered before. UI thread.
+    public void AskForPositionAgain() => _positionPrompt.AskAgain();
+
+    // Whether these sectors came here because their controller went offline, and from whom: gained from
+    // somebody without this controller having requested them or agreed to take them.
+    List<(string Sector, string From)> PassedHere(List<SectorsVolumes.Sector> previous, List<SectorsVolumes.Sector> current,
+        IReadOnlyDictionary<string, OzServerControlledSectorOwnerDto> previousControlled, OzServerMyRequestsDto previousRequests)
+    {
+        var requested = previousRequests.ByMe.Where(r => r.RejectedAt == null && r.Sector != null).Select(r => r.Sector!.Name).ToList();
+        var passed = new List<(string, string)>();
+        foreach (var sector in current.Where(s => !s.IsDummy && !previous.Any(p => p.Equals(s))))
+        {
+            if (!previousControlled.TryGetValue(sector.Name, out var had) || had.Cid == NetworkIdentity.CidOrZero)
+                continue;
+            if (AgreedToTakeDropped(sector.Name) || requested.Any(name => Covers(name, sector.Name)))
+                continue;
+            passed.Add((sector.Name, had.Callsign));
+        }
+        return passed;
+    }
+
+    // After every sync, on the UI thread, behind the MMI work it queued.
+    void AfterSync(List<(string Sector, string From)> passed)
+    {
+        if (OzServerMode.Disabled || !Network.IsConnected)
+            return;
+
+        // The holder let this session's own position go while it was still being asked about. It is out
+        // of MMI by then, so the claim pass would not see it come free.
+        var own = SectorsVolumes.Sectors.FirstOrDefault(s => string.Equals(s.Callsign, PositionCallsign.Own, StringComparison.OrdinalIgnoreCase));
+        if (own != null && _positionPrompt.Lists(own.Name) && !_controlled.ContainsKey(own.Name) && !IsMine(own))
+            _ = ClaimAsync(own);
+
+        _positionPrompt.Refresh();
+        _passedSectors.Add(passed);
+        _passedSectors.Refresh();
     }
 
     // Requests the sector from its holder, after a transmit press the controller has confirmed
@@ -2580,7 +2588,16 @@ public class OzServerOwnershipTracker
         }
     }
 
+    // Requested and not answered yet: by name, or with a sector covering it that the same holder has,
+    // which hands it over too.
     public bool HasPendingRequestFor(SectorsVolumes.Sector sector) =>
+        HasPendingRequestNaming(sector)
+        || (_controlled.TryGetValue(sector.Name, out var owner)
+            && MyRequests.ByMe.Any(r => r.RejectedAt == null && r.Sector != null
+                                        && string.Equals(r.TargetCallsign, owner.Callsign, StringComparison.OrdinalIgnoreCase)
+                                        && Covers(r.Sector.Name, sector.Name)));
+
+    public bool HasPendingRequestNaming(SectorsVolumes.Sector sector) =>
         MyRequests.ByMe.Any(r => r.RejectedAt == null && r.Sector != null
                                  && string.Equals(r.Sector.Name, sector.Name, StringComparison.OrdinalIgnoreCase));
 

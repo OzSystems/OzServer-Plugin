@@ -18,7 +18,7 @@ namespace OzServerPlugin;
 // Also logs the process's memory and handle counts every MemoryEvery (and with each stall), so a
 // slow climb over a long session shows in the logs. ML-SNO_CTR froze 3.5 hours into a session on
 // 16 Nov with nothing to say whether vatSys had run short of memory, GDI handles or neither. Each
-// memory line is followed by MemoryBreakdown's two, which say what the totals are made of.
+// memory line is followed by MemoryBreakdown's, which say what the totals are made of.
 public sealed class UiStallWatchdog
 {
     static readonly TimeSpan Interval = TimeSpan.FromSeconds(2);
@@ -63,7 +63,7 @@ public sealed class UiStallWatchdog
             // nothing catches ends vatSys, and none of this is worth that.
             try
             {
-                MemoryBreakdown.Log(memory.User);
+                MemoryBreakdown.Log(memory.User, memory.Gdi);
                 PluginWork.Log();
             }
             catch (Exception)
