@@ -27,7 +27,7 @@
           FileVersion with the version VATPAC lists, and PluginUpdater compares AssemblyVersion
           with the release tag.
         -->
-        <Version>0.5.0</Version>
+        <Version>0.5.1</Version>
 
         <Product>OzServer Plugin</Product>
         <AssemblyTitle>OzServer Plugin</AssemblyTitle>
@@ -53,6 +53,8 @@
         -->
         <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     </PropertyGroup>
+
+    <Import Project="Harmony.targets" />
 
     <!--
       Fails early with a clear message when vatSys cannot be found, rather than with a wall of

@@ -61,7 +61,7 @@ namespace OzServerPlugin;
 // ATCPosition broadcast, so it lags a new connection by a few seconds, and the previous holder's
 // client can see the ownership change before it sees the new controller.
 //
-// So GiveAway checks IsOnline before calling it. When the target is not visible yet, the aircraft
+// So GiveAway checks HandoffTarget.IsOnline before calling it. When the target is not visible yet, the aircraft
 // stays tracked by this session, its ControllingSector is still moved clear of
 // MMI.SetControlledSectors's cleanup (see GiveAway), and RetryDeferredHandoffs sends the handoff
 // once the new controller appears.
@@ -248,12 +248,17 @@ public class SectorTagHandoff
     // sector nothing takes out of the list: MMI.SetControlledSectors re-inserts it whenever a
     // caller leaves it off, and vatSys's own arrival removal keeps it. A tag whose ControllingSector
     // is this one therefore cannot be dropped by a sector leaving the list.
+    //
+    // It is the one with the callsign logged on with. For a relief controller that is the stand-in
+    // vatSys makes for ML__APP, not the ML_APP sector they hold: that one can go, back to ML_APP for
+    // one, and the tags anchored to it would be dropped as it left.
     static SectorsVolumes.Sector? OwnAnchor()
     {
-        var callsign = PositionCallsign.Own;
-        return string.IsNullOrEmpty(callsign)
+        var controlled = MMI.SectorsControlled.ToList();
+        SectorsVolumes.Sector? With(string? callsign) => string.IsNullOrEmpty(callsign)
             ? null
-            : MMI.SectorsControlled.ToList().FirstOrDefault(s => string.Equals(s.Callsign, callsign, StringComparison.OrdinalIgnoreCase));
+            : controlled.FirstOrDefault(s => string.Equals(s.Callsign, callsign, StringComparison.OrdinalIgnoreCase));
+        return With(Network.Me?.Callsign) ?? With(PositionCallsign.Own);
     }
 
     // Keeps this controller's aircraft through another controller logging on to a sector it holds.
@@ -290,7 +295,9 @@ public class SectorTagHandoff
                 return;
 
             var anchor = OwnAnchor();
-            if (anchor == null)
+            // vatSys takes sectors off only a controller whose own callsign is a sector's, so a relief
+            // controller's tags are not at risk.
+            if (anchor == null || anchor.IsDummy)
                 return;
 
             var others = new HashSet<string>(
@@ -554,8 +561,8 @@ public class SectorTagHandoff
         }
 
         // The sector to hand to is the new owner's own, not the one that changed hands: vatSys
-        // addresses a handoff to a sector, and it has to be one that controller is working.
-        var toSector = PositionCallsign.SectorOf(toCallsign);
+        // addresses a handoff to a sector, by the callsign its controller is logged on with.
+        var toSector = HandoffTarget.For(toCallsign);
 
         if (toSector == null)
         {
@@ -610,7 +617,7 @@ public class SectorTagHandoff
             // Deferred while toSector's controller is not visible in OnlineATC:
             // MMI.HandoffJurisdiction would drop the aircraft from tracking instead of handing it
             // off (see "Deferred handoffs" in the class comment).
-            if (IsOnline(toSector))
+            if (HandoffTarget.IsOnline(toSector))
             {
                 // The label as it stands, sent before the handoff: the receiving client reads the
                 // record the moment it accepts (ApplyClearanceDataAsync) and takes its cleared
@@ -676,13 +683,6 @@ public class SectorTagHandoff
             });
     }
 
-    // True once toSector's controller is visible in this client's Network.OnlineATC - the only
-    // condition under which MMI.HandoffJurisdiction sends a handoff PDU rather than dropping the
-    // aircraft (see "Deferred handoffs" in the class comment).
-    static bool IsOnline(SectorsVolumes.Sector toSector) =>
-        (Network.GetOnlineATCs ?? new List<NetworkATC>())
-            .Any(atc => string.Equals(atc.Callsign, toSector.Callsign, StringComparison.Ordinal));
-
     // Finishes a handoff GiveAway could not send. Runs on its own timer rather than from
     // OnFdrUpdate: the wait is for the new owner to appear online, which no FDR update signals.
     void RetryDeferredHandoffs()
@@ -743,14 +743,15 @@ public class SectorTagHandoff
                 continue;
             }
 
-            if (!IsOnline(toSector))
+            if (!HandoffTarget.IsOnline(toSector))
                 continue;
 
             // The sector may have changed hands again while this waited - given back, or passed
             // on. Sent regardless, the tag would go to a controller who no longer holds the airspace.
-            // It stays tracked here instead, on the sector GiveAway left it on.
+            // It stays tracked here instead, on the sector GiveAway left it on. The callsign exactly:
+            // ML_APP and ML__APP are the same position, but two controllers.
             var owner = _tracker.OwnerOf(entry.Value.Sector)?.Callsign;
-            if (!PositionCallsign.Same(owner, toSector.Callsign))
+            if (!string.Equals(owner, toSector.Callsign, StringComparison.OrdinalIgnoreCase))
             {
                 lock (_lock)
                     _deferred.Remove(callsign);
