@@ -62,7 +62,7 @@ public static class HandoffWindowSwap
                 return true;
 
             // Once the click or key that asked for it is done with: a menu closing behind the window
-            // would take the focus off it, which closes it.
+            // would take the focus off it.
             var window = ours;
             var owner = Application.OpenForms["MainForm"];
             if (owner is { IsHandleCreated: true, IsDisposed: false })
@@ -79,15 +79,18 @@ public static class HandoffWindowSwap
         }
     }
 
+    // Modal, as vatSys shows its own: returns once it has closed.
     static void Show(Form window, Form? owner)
     {
         try
         {
-            if (owner != null)
-                window.Show(owner);
-            else
-                window.Show();
-            window.Activate();
+            using (window)
+            {
+                if (owner is { IsDisposed: false })
+                    window.ShowDialog(owner);
+                else
+                    window.ShowDialog();
+            }
         }
         catch (Exception ex)
         {

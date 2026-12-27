@@ -490,6 +490,9 @@ static class Scenarios
         await HandoffExample("mor-isa-extending", "MOR", new[] { "INL" }, ("BN-ISA_CTR", new[] { "ISA", "ARL" }));
         await HandoffExample("mor-own-controller", "MOR", new[] { "INL" }, ("BN-ARL_CTR", new[] { "ARL" }), ("BN-MOR_CTR", new[] { "MOR" }));
         await HandoffExample("mor-nobody", "MOR", new[] { "INL" }, ("ML-GUN_CTR", new[] { "GUN" }));
+        // A Melbourne departure leaving the TMA for Eildon Weir, with Benalla online and without.
+        await HandoffExample("mae-bla-online", "ELW", new[] { "MAE" }, ("ML-BLA_CTR", new[] { "BLA" }));
+        await HandoffExample("mae-nobody-above", "ELW", new[] { "MAE" }, ("ML-GUN_CTR", new[] { "GUN" }));
         // Oxley into Yarrowee, both Mungo's subsectors.
         await HandoffExample("ywe-under-mun", "YWE", new[] { "GUN" }, ("ML-MUN_CTR", new[] { "MUN" }));
         await HandoffExample("ywe-has-elw", "ELW", new[] { "GUN" }, ("ML-BLA_CTR", new[] { "BLA" }), ("ML-YWE_CTR", new[] { "YWE", "ELW" }));
@@ -538,12 +541,29 @@ static class Scenarios
         var sameList = sectors.Select(s => s.Route.Target.Name).OrderBy(n => n).SequenceEqual(_vatSysLists);
         var chosen = (HandoffRouting.Route?)Shots.Get(typeof(SectorHandoffWindow), ours, "_next");
         Console.WriteLine($"Handoff {name}: {string.Join("  ", routes.Where(r => r.Kind != HandoffRouting.RouteKind.Nobody).Select(r => $"{r.Target.Name}>{(r.Kind == HandoffRouting.RouteKind.Controller ? r.Address!.Callsign : r.Kind.ToString())}"))}; {sectors.Count} listed, same as vatSys's: {sameList}; next {next} -> {chosen?.Target.Name ?? "none"}; line \"{((SectorHandoffView)Shots.Get(typeof(SectorHandoffWindow), ours, "_view")!).Hint.Text}\"; vatSys's open: {theirs}");
+        // vatSys's scope takes the focus on every mouse move over it, unless something holds the mouse.
+        var held = !Shots.Host.CanFocus;
+        if (!held)
+        {
+            Shots.Host.Activate();
+            Shots.Host.Focus();
+        }
+        await Task.Delay(300);
+        Console.WriteLine($"Handoff {name}: holds the mouse: {held}; {(ours.IsDisposed || !ours.Visible ? "CLOSED" : "still open")} after a mouse move over the scope");
+        if (ours.IsDisposed || !ours.Visible)
+            return;
+
         Shots.SquareCorners(ours);
         ours.Activate();
         await Task.Delay(300);
         Shots.Save(ours, "handoff-" + name);
-        ours.Close();
-        await Task.Delay(200);
+        // Escape, as the controller would press it.
+        var view = (SectorHandoffView)Shots.Get(typeof(SectorHandoffWindow), ours, "_view")!;
+        view.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            System.Windows.PresentationSource.FromVisual(view)!, 0, System.Windows.Input.Key.Escape)
+            { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+        await Task.Delay(300);
+        Console.WriteLine($"Handoff {name}: after Escape: open {ours.Visible}, disposed {ours.IsDisposed}, mouse given back {Shots.Host.CanFocus}");
     }
 
     // A flight plan tracked by this controller from Benalla, with no radar track, whose route
