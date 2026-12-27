@@ -42,6 +42,22 @@ public static class TimerBreakdown
         }
     }
 
+    // The renderer whose flash timer this window is, when the vatSys menu it draws has been closed
+    // and disposed. Null for every other window. See ClosedWindowSweep.
+    public static IDisposable? ClosedMenuRenderer(IntPtr hwnd)
+    {
+        var window = NativeWindow.FromHandle(hwnd);
+        if (window == null || window.GetType().DeclaringType != typeof(Timer) ||
+            FieldOf(window, typeof(Timer)) is not Timer timer ||
+            FieldOf(timer, typeof(EventHandler)) is not EventHandler { Target: ToolStripRenderer renderer })
+            return null;
+
+        return renderer.GetType().Assembly == typeof(vatsys.MMI).Assembly &&
+               ControlOf(renderer) is ToolStrip { IsDisposed: true }
+            ? renderer as IDisposable
+            : null;
+    }
+
     // "Assembly:Type.Method". A lambda's type is compiler-made, so the class it was written in is
     // named as well.
     static string Owner(MethodInfo method)

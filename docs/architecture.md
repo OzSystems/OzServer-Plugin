@@ -79,7 +79,7 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | `GdiBreakdown.cs` | The GDI objects by kind, and which are alike (one font, one size of bitmap) |
 | `TimerBreakdown.cs` | The running WinForms timers by whose they are, and whether what they are for has been closed |
 | `PluginWork.cs` | The plugin's own share of the work since the last memory line: handler and UI-thread time, allocation, API volume |
-| `ClosedWindowSweep.cs` | Releases the closed windows vatSys keeps registered as message filters and never collects |
+| `ClosedWindowSweep.cs` | Releases the closed windows vatSys keeps registered as message filters and never collects, and stops the flash timers of closed menus |
 | `WeakSet.cs` | A set of vatSys flight records that does not keep them alive |
 | `MmiSectorWatch.cs` | Logs what removes a sector from `MMI.SectorsControlled` |
 

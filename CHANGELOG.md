@@ -6,6 +6,11 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+### Fixed
+
+- **Closed right-click menus no longer leave a timer running.** vatSys starts one for every runway,
+  STAR, direct-to and CPDLC menu it opens and never stops it, so they built up over a session.
+
 ## [0.5.3] - 2026-12-27
 
 ### Added
