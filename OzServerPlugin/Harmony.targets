@@ -1,0 +1,21 @@
+<Project>
+
+    <!--
+      Harmony, which the vendored VatSysExtensions.Alerts patches vatSys with, built into the plugin as
+      a resource and loaded by HarmonyLoader. Not left as a file beside it: the updater installs
+      OzServerPlugin.dll alone.
+
+      Imported by every project that compiles the plugin's source.
+    -->
+    <ItemGroup>
+        <PackageReference Include="Lib.Harmony" Version="2.3.6" GeneratePathProperty="true" ExcludeAssets="runtime" PrivateAssets="all" />
+    </ItemGroup>
+
+    <!-- In a target: the package's path is known only once it has been restored. -->
+    <Target Name="EmbedHarmony" BeforeTargets="AssignTargetPaths">
+        <ItemGroup>
+            <EmbeddedResource Include="$(PkgLib_Harmony)\lib\net472\0Harmony.dll" LogicalName="OzServerPlugin.0Harmony.dll" WithCulture="false" Type="Non-Resx" />
+        </ItemGroup>
+    </Target>
+
+</Project>

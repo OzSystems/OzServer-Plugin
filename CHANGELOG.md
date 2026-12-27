@@ -4,7 +4,28 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
-## [Unreleased]
+## [0.5.1] - 2026-12-27
+
+### Added
+
+- **TAS in the label of a flight more than two minutes out.** Where RAM shows, a flight you are
+  tracking shows `TAS` when it is more than two minutes early or late: either on its way to the next
+  waypoint, going by its groundspeed, or as it passed the last one. That usually means the TAS in its
+  flight plan is wrong. It goes when the flight is back within limits, when you change its TAS, or as
+  it passes the next waypoint. It makes no sound; click it to acknowledge it, and again to take it
+  off. Flights climbing or descending, on a heading, off their route or holding are left out, and it
+  doesn't run on a SweatBox.
+
+### Fixed
+
+- **Relief controllers get their tags.** Logged on as `ML__APP`, holding ML_APP's sectors, you were
+  not handed the aircraft in them, nor departures that were yours: vatSys was asked to hand them to
+  `ML_APP`. With both online they went to ML_APP. They now go to whoever OzServer says owns the
+  sector, by the callsign they are logged on with. The controller handing over needs this version.
+
+## [0.5.0] - 2026-12-26
+
+Stability improvements!
 
 ### Added
 

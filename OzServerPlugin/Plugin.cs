@@ -196,7 +196,7 @@ public class Plugin : IPlugin
         // the plugin.
         _externalControl = new ExternalControl();
         // Checks the TAS of every flight this controller tracks against its flight plan, for the
-        // console. Shown to nobody in vatSys.
+        // console, and shows TAS in the label of one more than two minutes out.
         _tasMonitor = new TasMonitor();
 
         // On a SweatBox only sector ownership runs (OzServerMode.SectorsOnly); said once per session,

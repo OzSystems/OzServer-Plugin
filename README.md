@@ -57,6 +57,7 @@ and shown publicly on the live map at [ozserver.org](https://ozserver.org).
 | **Tags follow sectors** | When a sector changes hands, the aircraft its previous owner held inside it are handed to the new owner and accepted automatically, with their cleared level, scratchpad and label data. |
 | **Transfer preview** | While a sector is staged or requested, the aircraft that would come with it are drawn as ghost jurisdiction. |
 | **Shared flight data** | Flight plans, positions and label data for the aircraft you hold are shared with OzServer, so another controller's scope and the public map agree with yours. |
+| **TAS check** | A flight you are tracking shows `TAS` in its label, where RAM goes, when it is more than two minutes early or late on its estimate - a sign that its filed TAS is wrong. |
 | **Couple assist** | Couples an activated flight plan to the radar track with the same callsign when vatSys's own route check will not. |
 | **Shared Arrival Lists** | The Arrival List (`A:YSSY List`) is OzServer's own window in place of vatSys's: every departed flight inbound, with its landing time, type and global ops, in one order for every controller. Anyone can reorder it unless the airport's FMP (`SY_FMP` for YSSY) is online, and then only the FMP can. Two badges above the list show how many controllers have it open (hover for who) and whether the FMP is online. Global ops can be edited from the list by any controller, up to the FDR's 15 characters. |
 | **Controllers without the plugin** | A controller connected without OzServer (`ML-TBD_CTR` on plain vatSys) still holds their airspace: their position, whatever their information lines say they are covering ("Extending MUN, GUN"), and the sectors their frequencies stand for, matched only to a sector of their own kind and unit. Those sectors show as controlled (marked "no plugin") and nothing can be requested from them, as there is no plugin on their end to answer. Once that controller has handed one to you or logged off, transmitting on it or moving it across in the Sectors window asks whether to take it, with a reminder that coordination and tag handoffs have to be done manually. The live map tints them light orange. |
@@ -340,7 +341,13 @@ The VSCS transmit handling is adapted from
 [badvectors/VatpacPlugin](https://github.com/badvectors/VatpacPlugin), and ATIS publishing reads
 from [badvectors/ATISPlugin](https://github.com/badvectors/ATISPlugin) where it is installed.
 
+`TAS` is shown in labels with the alerts library of
+[YuKitsune/VatSysExtensions](https://github.com/YuKitsune/VatSysExtensions), which uses
+[Harmony](https://github.com/pardeike/Harmony).
+
 ## Licence
 
 [MIT](LICENSE). The bundled [Clipper2](OzServerPlugin/ThirdParty/Clipper2) is under the Boost
-Software License 1.0.
+Software License 1.0. The bundled
+[VatSysExtensions.Alerts](OzServerPlugin/ThirdParty/VatSysExtensions.Alerts) and [Harmony](OzServerPlugin/ThirdParty/Harmony) are MIT
+licensed.

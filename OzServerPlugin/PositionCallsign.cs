@@ -18,7 +18,7 @@ namespace OzServerPlugin;
 // Both are ML_APP's. Everything that matches a controller to a sector goes through here (their
 // position, what they staff, whose line is whose); the callsign OzServer knows them by stays the
 // one they connected with. Comparisons that stand in for one of vatSys's own, which matches the
-// callsign exactly (ArrivalSectorGuard, SectorTagHandoff.IsOnline), are left as they are.
+// callsign exactly (ArrivalSectorGuard, HandoffTarget), are left as they are.
 static class PositionCallsign
 {
     // Lazy, so ML__APP splits as ML / (empty) / APP, and ML-GUN__CTR as ML-GUN / (empty) / CTR.

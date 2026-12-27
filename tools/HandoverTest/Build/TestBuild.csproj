@@ -27,6 +27,8 @@
         <VatSysPath Condition="'$(VatSysPath)' == ''">$(registry:HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Sawbe\vatSys@Path)</VatSysPath>
     </PropertyGroup>
 
+    <Import Project="..\..\..\OzServerPlugin\Harmony.targets" />
+
     <ItemGroup>
         <Compile Include="$(PluginSource)\OzServerPlugin\**\*.cs"
                  Exclude="$(PluginSource)\OzServerPlugin\obj\**;$(PluginSource)\OzServerPlugin\bin\**;$(PluginSource)\OzServerPlugin\Secrets.cs;$(PluginSource)\OzServerPlugin\OzServerSettings.cs;$(PluginSource)\OzServerPlugin\ActionLog.cs"

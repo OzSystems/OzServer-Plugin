@@ -22,7 +22,7 @@ namespace OzServerPlugin;
 //   - otherwise a controller on the network with that frequency primed (OzStrips' own test), for
 //     a controller without the plugin.
 //
-// The handoff goes to that controller's own sector (PositionCallsign.SectorOf), as SectorTagHandoff
+// The handoff goes to that controller's own sector (HandoffTarget), as SectorTagHandoff
 // addresses one: vatSys sends a handoff to a sector somebody is logged on to.
 //
 // Only a flight this session tracks, or is offered as it departs and accepts, seen on the ground and
@@ -180,8 +180,8 @@ public sealed class DepartureHandoff
             return;
         }
 
-        var toSector = PositionCallsign.SectorOf(choice.Callsign);
-        if (toSector == null || !IsOnline(toSector))
+        var toSector = HandoffTarget.For(choice.Callsign);
+        if (toSector == null || !HandoffTarget.IsOnline(toSector))
         {
             Log(fdr, $"{fdr.Callsign} departed {fdr.DepAirport} - {choice.Callsign}'s ({why}), but they are not visible on the network; left to vatSys",
                 "departure_handoff_target_not_online", frequencies, choice, source);
@@ -231,10 +231,6 @@ public sealed class DepartureHandoff
             .OrderBy(a => aerodrome == null || a.Position == null ? double.MaxValue : Conversions.CalculateDistance(aerodrome, a.Position))
             .FirstOrDefault()?.Callsign;
     }
-
-    static bool IsOnline(SectorsVolumes.Sector sector) =>
-        (Network.GetOnlineATCs ?? new List<NetworkATC>())
-            .Any(atc => string.Equals(atc.Callsign, sector.Callsign, StringComparison.Ordinal));
 
     void Log(FDP2.FDR fdr, string message, string action, IReadOnlyList<string> frequencies, DepartureReceiver.Choice? choice, string source) =>
         ActionLog.Log("DepHandoff", message, new
