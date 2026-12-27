@@ -6,6 +6,13 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.5.2.1] - 2026-12-27
+
+### Fixed
+
+- **The Handoff window stays open.** It closed as soon as the mouse moved over the scope. It now stays
+  until you pick a sector or close it, as vatSys's own does.
+
 ## [0.5.2] - 2026-12-27
 
 ### Added

@@ -52,9 +52,11 @@ $vatSysFiles = @('vatSys.exe', 'VATSYSControls.dll', 'Newtonsoft.Json.dll', 'Ros
 $versionNode = $csproj.SelectSingleNode('/Project/PropertyGroup/Version')
 if (-not $versionNode) { throw "No <Version> in $project." }
 $version = $versionNode.InnerText.Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "<Version> '$version' must be MAJOR.MINOR.PATCH: the launcher and the updater both parse it as a plain version." }
+if ($version -notmatch '^\d+\.\d+\.\d+(\.[1-9]\d*)?$') { throw "<Version> '$version' must be MAJOR.MINOR.PATCH, or MAJOR.MINOR.PATCH.HOTFIX: the launcher and the updater both parse it as a plain version." }
 
 $tag     = "v$version"
+# The DLL's own version always has four parts.
+$dllVersion = if ($version.Split('.').Count -eq 4) { $version } else { "$version.0" }
 $zipName = "OzServerPlugin-$tag.zip"
 $zipPath = Join-Path $artifacts $zipName
 
@@ -117,8 +119,8 @@ if (-not (Test-Path $dll)) { throw "The build did not produce $dllName." }
 $info = (Get-Item $dll).VersionInfo
 $assemblyName = [Reflection.AssemblyName]::GetAssemblyName($dll)
 if ($assemblyName.Name -ne 'OzServerPlugin') { throw "Assembly name is '$($assemblyName.Name)', not OzServerPlugin." }
-if ($info.FileVersion -ne "$version.0") { throw "FileVersion is $($info.FileVersion), expected $version.0." }
-if ($assemblyName.Version.ToString() -ne "$version.0") { throw "AssemblyVersion is $($assemblyName.Version), expected $version.0." }
+if ($info.FileVersion -ne $dllVersion) { throw "FileVersion is $($info.FileVersion), expected $dllVersion." }
+if ($assemblyName.Version.ToString() -ne $dllVersion) { throw "AssemblyVersion is $($assemblyName.Version), expected $dllVersion." }
 
 $shipped = Get-ChildItem $buildDir -File | Where-Object { $_.Extension -in '.dll', '.exe' }
 $leaked = $shipped | Where-Object { $vatSysFiles -contains $_.Name }

@@ -28,8 +28,10 @@ namespace OzServerPlugin;
 // on the route it is the primary that is pressed in. The line under the buttons says who the sector
 // under the mouse goes to.
 //
-// Like vatSys's, a new window for each handoff. Unlike vatSys's it is not modal - a modal window
-// blocks vatSys's UI thread - and closes as soon as it loses focus, as a menu does.
+// Like vatSys's, a new window for each handoff, modal, and open until a sector is picked or it is
+// closed. It has to be modal: the scope takes the focus on every mouse move over it
+// (ASDControlDX.ASD_MouseMove), which would leave Enter going to the scope. In 0.5.2 it was not, and
+// closed on losing the focus, so moving the mouse closed it.
 public sealed class SectorHandoffWindow : WpfForm
 {
     // vatSys's page: 88 buttons, two of them given up to Prev and Next when there is more than one.
@@ -54,7 +56,6 @@ public sealed class SectorHandoffWindow : WpfForm
 
     bool _showingOther;
     int _page;
-    bool _activated;
 
     public SectorHandoffWindow(FDP2.FDR fdr, OzServerOwnershipTracker tracker, FdrSync fdrSync, System.Drawing.Point location)
     {
@@ -70,6 +71,7 @@ public sealed class SectorHandoffWindow : WpfForm
         MiddleClickClose = true;
         HideOnClose = false;
         ShowInTaskbar = false;
+        TopMost = true;
         StartPosition = FormStartPosition.Manual;
         Location = location;
 
@@ -107,24 +109,6 @@ public sealed class SectorHandoffWindow : WpfForm
         base.OnLoad(e);
         // At the cursor, kept on screen, as vatSys places its own.
         MMI.EnsureWindowVisible(this);
-    }
-
-    protected override void OnActivated(EventArgs e)
-    {
-        base.OnActivated(e);
-        _activated = true;
-    }
-
-    // Closes like a menu: once it has had focus, clicking anywhere else dismisses it.
-    protected override void OnDeactivate(EventArgs e)
-    {
-        base.OnDeactivate(e);
-        if (_activated && !IsDisposed)
-            BeginInvoke(new Action(() =>
-            {
-                if (!IsDisposed && !ContainsFocus)
-                    Close();
-            }));
     }
 
     void View_PreviewKeyDown(object sender, KeyEventArgs e)
