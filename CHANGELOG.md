@@ -4,6 +4,24 @@ Every release of the OzServer plugin, newest first. Versions follow `MAJOR.MINOR
 tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same number. Entries up to
 0.3.1 are the notes published with each GitHub release.
 
+## [Unreleased]
+
+### Added
+
+- **The Handoff window hands to whoever is covering a sector.** Pick INL while Isa is extending over
+  it, and the aircraft goes to BN-ISA_CTR. It lists the same sectors as vatSys's own. A subsector
+  shows as online only when it isn't in the same hands as its primary, and for one that is, the
+  primary is what's pressed in for Enter. The line underneath says who each goes to. Your own sectors
+  are shown in green, and offline ones are greyed out at the end.
+
+### Fixed
+
+- **False `TAS` alerts.** `TAS` now shows only when a flight has passed two waypoints more than two
+  minutes early or late, never from a projection. Legs flown on a direct, on a heading, off route,
+  holding, or more than 4,000 ft from the RFL are ignored.
+- **Flights that have already departed are no longer settled again.** After a reconnect, some were
+  treated as still waiting to depart.
+
 ## [0.5.1] - 2026-12-27
 
 ### Added
@@ -272,17 +290,6 @@ Stability improvements!
   poll a few seconds later caught up. It is now shown only after three syncs in a row have failed.
 
 ## [0.3.8] - 2026-12-03
-
-### Added
-
-- **The Handoff window hands to a sector, not a controller.** It opens wherever vatSys's does - the
-  strip's controller field, the label's Handoff item, the Flight Plan window, the handoff key - and
-  looks the same, with the next sector on the route pressed in for Enter. But each sector now goes
-  to whoever covers it right now: pick Moree while Armidale is extending over it and the aircraft
-  goes to BN-ARL_CTR, where vatSys showed Moree greyed out and would have dropped the aircraft. Who
-  covers a sector comes from OzServer first, then from who is online. A sector nobody can take is
-  greyed, and pressing it says why instead of dropping the aircraft. The line under the buttons
-  says who the sector under the mouse goes to. A first version, to build on.
 
 ### Changed
 

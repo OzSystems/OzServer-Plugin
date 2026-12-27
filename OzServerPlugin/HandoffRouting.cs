@@ -5,7 +5,7 @@ using vatsys;
 
 namespace OzServerPlugin;
 
-// Handoffs addressed to a sector rather than a controller (HandoffWindow).
+// Handoffs addressed to a sector rather than a controller (SectorHandoffWindow).
 //
 // vatSys hands an aircraft to a controller: its handoff menu lists the positions online, and a
 // handoff goes to the sector a controller is logged on as. So an aircraft heading into Moree (MNN)
@@ -21,8 +21,12 @@ namespace OzServerPlugin;
 //      primary whose group takes it in.
 //   3. Otherwise nobody covers it, and there is nothing to hand to.
 //
+// Sectors is what the window lists: every sector vatSys's own lists. One in the same hands as the
+// primary above it is worked under that primary, and reads as offline: WOL shows as online while GUN
+// has it and BLA has SNO, but not while BLA has both.
+//
 // The handoff itself is vatSys's own (MMI.HandoffJurisdiction), addressed to the sector the
-// receiving controller is logged on as - the same thing SectorTagHandoff.GiveAway does when a
+// receiving controller is logged on as (HandoffTarget) - the same thing SectorTagHandoff.GiveAway does when a
 // sector changes hands. The receiving controller sees an ordinary handoff and accepts it.
 public static class HandoffRouting
 {
@@ -32,8 +36,8 @@ public static class HandoffRouting
         Controller,
         // This controller holds the sector: there is no one to hand to.
         Mine,
-        // Someone holds it, but a handoff cannot reach them (disconnected, not yet visible on the
-        // network, or their position is not in this dataset). Reason says which.
+        // Someone holds it, but a handoff cannot reach them (disconnected, or not yet visible on
+        // the network). Reason says which.
         Unreachable,
         // Nobody covers it.
         Nobody
@@ -41,8 +45,9 @@ public static class HandoffRouting
 
     public sealed class Route
     {
-        public Route(SectorsVolumes.Sector target, RouteKind kind, string? controller, SectorsVolumes.Sector? address, string reason, bool fromOzServer)
+        public Route(SectorsVolumes.Sector target, RouteKind kind, string? controller, SectorsVolumes.Sector? address, string reason, bool fromOzServer, bool dropped = false)
         {
+            Dropped = dropped;
             Target = target;
             Kind = kind;
             Controller = controller;
@@ -66,6 +71,9 @@ public static class HandoffRouting
         // One line for the window: who it goes to, or why it cannot go.
         public string Reason { get; }
 
+        // Whether Controller has disconnected, and the sector is only being kept for them.
+        public bool Dropped { get; }
+
         // Whether Controller came from OzServer's record rather than from vatSys's online list.
         public bool FromOzServer { get; }
 
@@ -82,13 +90,13 @@ public static class HandoffRouting
         IReadOnlyList<(SectorsVolumes.Sector Sector, string Callsign)> staffedByOthers)
     {
         if (tracker.IsMine(target))
-            return new Route(target, RouteKind.Mine, Network.Callsign, null, "You hold this sector", fromOzServer: true);
+            return new Route(target, RouteKind.Mine, Network.Me?.Callsign, null, "You hold this sector", fromOzServer: true);
 
         if (tracker.ControlledByOthers.TryGetValue(target.Name, out var owner) && !string.IsNullOrEmpty(owner.Callsign))
         {
             if (owner.Dropped)
                 return new Route(target, RouteKind.Unreachable, owner.Callsign, null,
-                    $"Held for {owner.Callsign}, who has disconnected", fromOzServer: true);
+                    $"Held for {owner.Callsign}, who has disconnected", fromOzServer: true, dropped: true);
 
             return ToController(target, owner.Callsign, fromOzServer: true,
                 owner.External ? $"{owner.Callsign} (no plugin)" : owner.Callsign);
@@ -101,32 +109,68 @@ public static class HandoffRouting
         return new Route(target, RouteKind.Nobody, null, null, "Nobody is covering this sector", fromOzServer: false);
     }
 
+    // Every sector vatSys's own window lists, each with the primary it is worked under: the one above
+    // it in the same hands, or null when it stands on its own.
+    public static List<(Route Route, Route? Under)> Sectors(OzServerOwnershipTracker tracker)
+    {
+        var staffing = PrimaryPosition.StaffedByOthers(Network.Me?.Callsign);
+        var routes = SectorsVolumes.Sectors
+            .Where(s => s.HandoffEligible)
+            .Select(s => Resolve(s, tracker, staffing))
+            .ToList();
+        var all = Groups(routes);
+        // Under a primary that stands on its own, not one that is itself under another.
+        var standing = Groups(routes.Where(r => Cover(r, all) == null));
+        return routes.Select(r => (r, Cover(r, standing))).ToList();
+    }
+
+    // The one of these to hand to for a sector: the primary it is worked under, or itself when it
+    // stands on its own. Null when neither is listed.
+    public static Route? Primary(SectorsVolumes.Sector sector, OzServerOwnershipTracker tracker, IReadOnlyList<(Route Route, Route? Under)> listed)
+    {
+        foreach (var entry in listed)
+        {
+            if (entry.Route.Target.Equals(sector))
+                return entry.Under ?? entry.Route;
+        }
+        return Cover(Resolve(sector, tracker), Groups(listed.Where(l => l.Under == null).Select(l => l.Route)));
+    }
+
+    // The sectors among these that take others in, each with the callsigns of what it takes in, the
+    // smallest first. Worked out once: the window checks every sector against every one of them.
+    static List<(Route Route, HashSet<string> TakesIn)> Groups(IEnumerable<Route> routes) =>
+        routes.Where(r => r.Target.SubSectors.Count > 0)
+            .Select(r => (Route: r, TakesIn: new HashSet<string>(PrimaryPosition.CoveredBy(r.Target).Select(s => s.Callsign ?? ""))))
+            .OrderBy(g => g.TakesIn.Count)
+            .ToList();
+
+    // The smallest group that takes this sector in and is in the same hands: held by the same
+    // controller, or by nobody, as it is.
+    static Route? Cover(Route route, List<(Route Route, HashSet<string> TakesIn)> groups)
+    {
+        var callsign = route.Target.Callsign ?? "";
+        return groups.FirstOrDefault(g =>
+            !g.Route.Target.Equals(route.Target)
+            && g.Route.Kind == route.Kind
+            && string.Equals(g.Route.Controller, route.Controller, StringComparison.OrdinalIgnoreCase)
+            && g.TakesIn.Contains(callsign)
+            // Two that take each other in: the first by name stands for both.
+            && (!groups.Any(own => own.Route.Target.Equals(route.Target) && own.TakesIn.Contains(g.Route.Target.Callsign ?? ""))
+                || string.Compare(g.Route.Target.Name, route.Target.Name, StringComparison.OrdinalIgnoreCase) < 0)).Route;
+    }
+
     static Route ToController(SectorsVolumes.Sector target, string callsign, bool fromOzServer, string shownAs)
     {
-        // The sector the controller is logged on as, as SectorTagHandoff.GiveAway finds it: vatSys
-        // addresses a handoff to a sector, and it has to be one that controller is working.
-        var address = SectorsVolumes.Sectors.FirstOrDefault(s =>
-            string.Equals(s.Callsign, callsign, StringComparison.OrdinalIgnoreCase));
-        if (address == null)
-            return new Route(target, RouteKind.Unreachable, callsign, null,
-                $"{shownAs} - their position is not in this dataset", fromOzServer);
-
         // MMI.HandoffJurisdiction sends a handoff only to a controller in Network.OnlineATC; for
         // anyone else it drops the aircraft from tracking instead (see "Deferred handoffs" in
         // SectorTagHandoff). OnlineATC lags a new connection by a few seconds.
-        if (!IsVisibleOnNetwork(address.Callsign))
+        var address = HandoffTarget.For(callsign);
+        if (address == null || !HandoffTarget.IsOnline(address))
             return new Route(target, RouteKind.Unreachable, callsign, null,
                 $"{shownAs} - not visible on the network yet", fromOzServer);
 
         return new Route(target, RouteKind.Controller, callsign, address, shownAs, fromOzServer);
     }
-
-    // The test MMI.HandoffJurisdiction makes before it sends a handoff: the sector's callsign,
-    // exactly, in Network.OnlineATC.
-    static bool IsVisibleOnNetwork(string? callsign) =>
-        !string.IsNullOrEmpty(callsign)
-        && (Network.GetOnlineATCs ?? new List<NetworkATC>())
-        .Any(atc => string.Equals(atc.Callsign, callsign, StringComparison.Ordinal));
 
     // Why this aircraft cannot be handed off by this controller right now, or null if it can.
     public static string? CannotHandOff(FDP2.FDR fdr)
@@ -202,23 +246,12 @@ public static class HandoffRouting
         return null;
     }
 
-    // vatSys's Handoff window's "Other": controllers online whose callsign is not any handoff
-    // sector's, handed to through a stand-in sector carrying their callsign, as vatSys does.
-    public static List<NetworkATC> OtherControllers() =>
+    // vatSys's Handoff window's "Other": controllers online who hold none of the sectors listed,
+    // handed to through a stand-in sector carrying their callsign, as vatSys does.
+    public static List<NetworkATC> OtherControllers(IReadOnlyList<Route> listed) =>
         (Network.GetOnlineATCs ?? new List<NetworkATC>())
         .Where(atc => atc.IsRealATC
-                      && !SectorsVolumes.Sectors.Any(s => s.HandoffEligible
-                                                          && string.Equals(s.Callsign, atc.Callsign, StringComparison.OrdinalIgnoreCase)))
+                      && !listed.Any(r => string.Equals(r.Controller, atc.Callsign, StringComparison.OrdinalIgnoreCase)))
         .OrderBy(atc => atc.Callsign, StringComparer.OrdinalIgnoreCase)
         .ToList();
-
-    // SectorsVolumes.CreateDummySector, which is internal: the sector vatSys's own "Other" hands to.
-    // Null if vatSys no longer has it.
-    public static SectorsVolumes.Sector? StandInSector(string callsign)
-    {
-        var create = typeof(SectorsVolumes).GetMethod("CreateDummySector",
-            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public,
-            null, new[] { typeof(string) }, null);
-        return create?.Invoke(null, new object[] { callsign }) as SectorsVolumes.Sector;
-    }
 }

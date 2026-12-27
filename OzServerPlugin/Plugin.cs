@@ -196,7 +196,7 @@ public class Plugin : IPlugin
         // the plugin.
         _externalControl = new ExternalControl();
         // Checks the TAS of every flight this controller tracks against its flight plan, for the
-        // console, and shows TAS in the label of one more than two minutes out.
+        // console, and shows TAS in the label of one whose filed TAS looks wrong.
         _tasMonitor = new TasMonitor();
 
         // On a SweatBox only sector ownership runs (OzServerMode.SectorsOnly); said once per session,
@@ -249,16 +249,11 @@ public class Plugin : IPlugin
         };
 
         // OzServer's Handoff window, which hands to a sector rather than a controller, opens
-        // wherever vatSys's own would - see HandoffWindowSwap. Installed from vatSys's UI thread,
-        // which the hook has to be on, once its message loop is running.
-        EventHandler? installHandoffSwap = null;
-        installHandoffSwap = (_, _) =>
-        {
-            Application.Idle -= installHandoffSwap;
-            Isolate("HandoffSwap", () => HandoffWindowSwap.Install(
-                (fdr, location) => new SectorHandoffWindow(fdr, _ownershipTracker, _fdrSync, location)));
-        };
-        Application.Idle += installHandoffSwap;
+        // wherever vatSys's own would - see HandoffWindowSwap. vatSys's until OzServer has said who
+        // holds what.
+        HandoffWindowSwap.Install((fdr, location) => _ownershipTracker.HasBaseline
+            ? new SectorHandoffWindow(fdr, _ownershipTracker, _fdrSync, location)
+            : null);
 
         // Under Tools, not Settings: switching OzServer off acts on the running session, like
         // vatSys's own Disable Filters and Disable GRIB Winds. vatSys appends plugin Tools items
@@ -490,8 +485,6 @@ public class Plugin : IPlugin
         // The menu: vatSys's own Sectors entry back, the OzServer ones gone, and this one saying so.
         foreach (var item in _ozServerMenuItems)
             item.Visible = false;
-        // vatSys's own Handoff window again.
-        Isolate("Disable", HandoffWindowSwap.Uninstall);
         if (_builtInSectorsItem != null)
         {
             _builtInSectorsItem.Visible = true;

@@ -18,12 +18,15 @@ namespace OzServerPlugin;
 // and works the same: a button per handoff sector, the next sector on the route pressed in and
 // handed to by Enter, None, Other, and Prev/Next past a page.
 //
-// What differs is who a sector goes to. vatSys hands to the controller logged on as that sector,
-// so a sector covered by someone else's extension reads as offline, and handing to it drops the
-// aircraft. Here each button goes to whoever covers that sector now (HandoffRouting): Moree while
-// Armidale is extending over it goes to BN-ARL_CTR. A sector nobody can be handed to is greyed, as
-// vatSys greys an offline one, and pressing it says why instead of dropping the aircraft. The line
-// under the buttons says who the sector under the mouse goes to.
+// What differs is what it lists, and who a sector goes to. vatSys lists every sector and hands to the
+// controller logged on as it, so one covered by someone else's extension reads as offline, and handing
+// to it drops the aircraft. Here each goes to whoever holds it (HandoffRouting): Moree while Armidale
+// is extending over it goes to BN-ARL_CTR. This controller's own are listed after those, in the
+// colour of their own tracks, and then the sectors nobody holds, greyed as vatSys greys them;
+// neither has anyone to hand to, and pressing one says so. A subsector in the same hands as its
+// primary is greyed among them, though pressing it still hands to whoever that is, and for one next
+// on the route it is the primary that is pressed in. The line under the buttons says who the sector
+// under the mouse goes to.
 //
 // Like vatSys's, a new window for each handoff. Unlike vatSys's it is not modal - a modal window
 // blocks vatSys's UI thread - and closes as soon as it loses focus, as a menu does.
@@ -41,11 +44,13 @@ public sealed class SectorHandoffWindow : WpfForm
     readonly FdrSync _fdrSync;
     readonly SectorHandoffView _view;
 
-    // Every handoff sector with who it goes to, those that can be handed to first (as vatSys puts
-    // the online ones first), then by name.
-    readonly List<HandoffRouting.Route> _routes;
-    // The next sector on the route, if there is one: pressed in, and what Enter hands to.
+    // The sectors with who each goes to: online, then this controller's own, then the greyed ones, by
+    // name.
+    readonly List<(HandoffRouting.Route Route, HandoffRouting.Route? Under)> _sectors;
+    // The next sector on the route, or the primary it is worked under: pressed in, and what Enter
+    // hands to when somebody holds it. Null when there is none.
     readonly HandoffRouting.Route? _next;
+    readonly SectorsVolumes.Sector? _nextSector;
 
     bool _showingOther;
     int _page;
@@ -71,17 +76,15 @@ public sealed class SectorHandoffWindow : WpfForm
         // StaffedByOthers walks every controller online: once for all the sectors.
         using (PrimaryPosition.OnePass())
         {
-            var staffing = PrimaryPosition.StaffedByOthers(Network.Me?.Callsign);
-            _routes = SectorsVolumes.Sectors
-                .Where(s => s.HandoffEligible && !s.IsDummy)
-                .Select(s => HandoffRouting.Resolve(s, tracker, staffing))
-                .OrderBy(r => r.CanHandOff ? 0 : 1)
-                .ThenBy(r => r.Target.Name, StringComparer.OrdinalIgnoreCase)
+            _sectors = HandoffRouting.Sectors(tracker)
+                .OrderBy(s => s.Under != null || s.Route.Kind == HandoffRouting.RouteKind.Nobody || s.Route.Dropped ? 2
+                    : s.Route.Kind == HandoffRouting.RouteKind.Mine ? 1 : 0)
+                .ThenBy(s => s.Route.Target.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            if (HandoffRouting.NextSector(fdr, tracker) is { } next)
-                _next = _routes.FirstOrDefault(r => r.Target.Equals(next))
-                        ?? HandoffRouting.Resolve(next, tracker, staffing);
+            _nextSector = HandoffRouting.NextSector(fdr, tracker);
+            if (_nextSector != null)
+                _next = HandoffRouting.Primary(_nextSector, tracker, _sectors);
         }
 
         _view = new SectorHandoffView { Focusable = true };
@@ -143,7 +146,7 @@ public sealed class SectorHandoffWindow : WpfForm
     void LoadSectors()
     {
         _showingOther = false;
-        var buttons = _routes.Select(SectorButton).ToList();
+        var buttons = _sectors.Select(s => SectorButton(s.Route, s.Under != null)).ToList();
         Fill(buttons);
         ShowDefaultHint();
     }
@@ -151,11 +154,11 @@ public sealed class SectorHandoffWindow : WpfForm
     void LoadOther()
     {
         _showingOther = true;
-        var buttons = HandoffRouting.OtherControllers().Select(CallsignButton).ToList();
+        var buttons = HandoffRouting.OtherControllers(_sectors.Select(s => s.Route).ToList()).Select(CallsignButton).ToList();
         Fill(buttons);
         _view.Hint.Text = buttons.Count == 0
             ? "No other controllers online"
-            : "Controllers online without a handoff sector";
+            : "Controllers online who hold no sector listed";
     }
 
     // One page of buttons, then None, Other and - past a page - Prev and Next, as vatSys lays them out.
@@ -214,7 +217,7 @@ public sealed class SectorHandoffWindow : WpfForm
             LoadSectors();
     }
 
-    ButtonBase SectorButton(HandoffRouting.Route route)
+    ButtonBase SectorButton(HandoffRouting.Route route, bool underPrimary)
     {
         // The next sector is a pressed toggle, as in vatSys's window.
         var isNext = _next != null && route.Target.Equals(_next.Target);
@@ -224,9 +227,13 @@ public sealed class SectorHandoffWindow : WpfForm
         button.Height = ButtonHeight;
         button.Focusable = false;
         button.ToolTip = Describe(route);
-        // Greyed when there is nobody to hand to, as vatSys greys a sector nobody is logged on as.
-        if (!route.CanHandOff)
+        // Greyed when offline, as in vatSys's window, when worked under its primary, or when its
+        // controller cannot be handed to yet.
+        if (underPrimary || (!route.CanHandOff && route.Kind != HandoffRouting.RouteKind.Mine))
             button.Foreground = VatSysColours.GetColour(Colours.Identities.NonInteractiveText);
+        // This controller's own: the colour of their own tracks.
+        else if (route.Kind == HandoffRouting.RouteKind.Mine)
+            button.Background = VatSysColours.GetColour(Colours.Identities.Jurisdiction);
 
         button.MouseEnter += (_, _) => _view.Hint.Text = Describe(route);
         button.MouseLeave += (_, _) => ShowDefaultHint();
@@ -244,7 +251,7 @@ public sealed class SectorHandoffWindow : WpfForm
     {
         var button = new Button
         {
-            Content = Label(atc.Callsign.ToUpperInvariant()),
+            Content = Label(atc.Callsign.ToUpperInvariant(), CallsignButtonWidth),
             Width = CallsignButtonWidth,
             Height = ButtonHeight,
             Focusable = false
@@ -256,9 +263,9 @@ public sealed class SectorHandoffWindow : WpfForm
                 _view.Hint.Text = refusal;
                 return;
             }
-            if (HandoffRouting.StandInSector(atc.Callsign) is not { } standIn)
+            if (HandoffTarget.For(atc.Callsign) is not { } standIn)
             {
-                _view.Hint.Text = "This vatSys version cannot hand to a controller outside the sector list";
+                _view.Hint.Text = "No callsign to hand to";
                 return;
             }
 
@@ -278,10 +285,10 @@ public sealed class SectorHandoffWindow : WpfForm
         return button;
     }
 
-    // A button's text on one line, cut off at the button's edge, as GenericButton draws it: the
-    // button style wraps text, which put the second word of a two-word sector ("AY ADC") below the
-    // button. Centred when it fits; when it does not, its start shows, as in vatSys's window.
-    static FrameworkElement Label(string text)
+    // A button's text on one line, centred, less the letters that do not fit, as GenericButton draws
+    // it ("AY ADC" reads "AY AD"): the button style wraps text, which put a second word below the
+    // button.
+    static FrameworkElement Label(string text, double buttonWidth = ButtonWidth)
     {
         var label = new TextBlock
         {
@@ -290,12 +297,17 @@ public sealed class SectorHandoffWindow : WpfForm
             FontFamily = VatSysFont.Family,
             FontWeight = VatSysFont.Weight,
             FontSize = VatSysFonts.Small,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
         };
+        // Inside the button's bevel and padding: five letters of a sector's name, as in vatSys's.
+        var room = buttonWidth - 8;
         label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        // Inside the button's 2 px bevel on each side.
-        const double room = ButtonWidth - 4;
-        label.HorizontalAlignment = label.DesiredSize.Width > room ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+        while (label.DesiredSize.Width > room && label.Text.Length > 1)
+        {
+            label.Text = label.Text.Substring(0, label.Text.Length - 1).TrimEnd();
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        }
         return new Grid { Children = { label }, Width = room, ClipToBounds = true };
     }
 
@@ -327,8 +339,10 @@ public sealed class SectorHandoffWindow : WpfForm
     {
         if (_showingOther)
             return;
-        _view.Hint.Text = _next != null
-            ? $"Enter: {Describe(_next)}"
+        _view.Hint.Text =
+            _next is { CanHandOff: true } ? $"Enter: {Describe(_next)}"
+            : _next is { Kind: HandoffRouting.RouteKind.Unreachable } ? $"Next is {Describe(_next)}"
+            : _nextSector != null ? $"Next is {_nextSector.Name}: nobody online"
             : "Pick the sector the aircraft is going into";
     }
 
@@ -337,7 +351,6 @@ public sealed class SectorHandoffWindow : WpfForm
         if (!route.CanHandOff)
             return $"{route.Target.Name}: {route.Reason}";
 
-        var via = route.Address != null && !route.Address.Equals(route.Target) ? $" (as {route.Address.Name})" : "";
-        return $"{route.Target.Name} goes to {route.Controller}{via}";
+        return $"{route.Target.Name} goes to {route.Reason}";
     }
 }

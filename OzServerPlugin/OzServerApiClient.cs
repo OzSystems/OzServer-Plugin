@@ -219,10 +219,11 @@ public class OzServerTasFlightDto
     // (seconds, late positive).
     [JsonProperty("projected")] public DateTime? Projected { get; set; }
     [JsonProperty("projected_delta_seconds")] public int? ProjectedDeltaSeconds { get; set; }
-    // The last waypoint passed on a leg that counted.
+    // The last waypoint passed on a leg that counted, and the one before it.
     [JsonProperty("last")] public OzServerTasResultDto? Last { get; set; }
-    // monitoring, waiting (for the next waypoint), level, vectored or off_route - the last three
-    // mean the leg will not count.
+    [JsonProperty("previous")] public OzServerTasResultDto? Previous { get; set; }
+    // monitoring, waiting (for the next waypoint), level, vectored, off_route, direct or holding -
+    // the last five mean the leg will not count.
     [JsonProperty("status")] public string Status { get; set; } = "";
     [JsonProperty("leg_spoiled")] public string? LegSpoiled { get; set; }
     [JsonProperty("altitude")] public int? Altitude { get; set; }
@@ -251,6 +252,11 @@ public class OzServerDepartureDto
     [JsonProperty("sector")] public string Sector { get; set; } = "";
     // "strip" or "rules": where its departure frequency came from.
     [JsonProperty("source")] public string Source { get; set; } = "rules";
+    // So the server can tell a flight that has departed already from the callsign's next one.
+    [JsonProperty("dep_airport")] public string? DepAirport { get; set; }
+    // What its OzStrips strip had, for the log: "none" (no strip, or OzStrips's window closed),
+    // "no_frequency" or "frequency".
+    [JsonProperty("strip")] public string Strip { get; set; } = "none";
 }
 
 public class OzServerDepartureAuthoritiesDto
@@ -281,6 +287,7 @@ public class OzServerTasCarriedLegDto
     [JsonProperty("leg_tas")] public int? LegTas { get; set; }
     [JsonProperty("leg_spoiled")] public string? LegSpoiled { get; set; }
     [JsonProperty("last")] public OzServerTasResultDto? Last { get; set; }
+    [JsonProperty("previous")] public OzServerTasResultDto? Previous { get; set; }
 }
 
 // What this client's vatSys sees of one other controller (POST /network/controllers).

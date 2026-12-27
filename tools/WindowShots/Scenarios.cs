@@ -454,31 +454,24 @@ static class Scenarios
 
     // ---- handoff ------------------------------------------------------------------------------
 
-    // Mungo (ML-MUN_CTR) is extended over Yarrowee. VOZ1234, ours, enters Yarrowee next on its
-    // route. vatSys's own MMI.OpenHandoffMenu is called, as a click on the strip's controller field
-    // calls it, and OzServer's Handoff window should be what opens. Nothing is handed off here -
-    // that would send a handoff over the fake connection.
+    // Who holds what, one example at a time: vatSys's own MMI.OpenHandoffMenu is called for an aircraft
+    // of ours, as a click on the strip's controller field calls it, and OzServer's Handoff window
+    // should be what opens. Nothing is handed off here - that would send a handoff over the fake
+    // connection.
+    static List<string> _vatSysLists = new();
+
     static async Task Handoff()
     {
         var voz = Mine("VOZ1234", into: "YWE");
         Mine("QFA401", into: null);
 
-        // Who each kind of sector routes to, for the log.
-        foreach (var name in new[] { "YWE", "MUN", "CNK", "HUO", "BLA", "AUG" })
-        {
-            var route = HandoffRouting.Resolve(Sector(name), _tracker);
-            Console.WriteLine($"Handoff into {name}: {route.Kind}, {route.Controller ?? "-"} via {route.Address?.Name ?? "-"} - {route.Reason}");
-        }
-        Console.WriteLine($"VOZ1234's next sector: {HandoffRouting.NextSector(voz, _tracker)?.Name ?? "none"}");
-
-        // vatSys's own, for comparison: the same call with nothing swapped.
-        Cursor.Position = new Point(Shots.Host.Left + 300, Shots.Host.Top + 200);
         Shots.Host.BeginInvoke(new Action(() => MMI.OpenHandoffMenu(voz)));
         await Task.Delay(900);
         if (Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.GetType().FullName == "vatsys.HandoffWindow") is { } vatSys)
         {
             Shots.SquareCorners(vatSys);
             Shots.Save(vatSys, "handoff-window-vatsys");
+            _vatSysLists = ((List<SectorsVolumes.Sector>)Shots.Get(vatSys.GetType(), vatSys, "sectors")!).Select(s => s.Name).OrderBy(n => n).ToList();
             vatSys.Close();
         }
         await Task.Delay(400);
@@ -486,30 +479,71 @@ static class Scenarios
         // No FdrSync of its own: nothing here pushes, and its constructor would start timers.
         var fdrSync = (FdrSync)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(FdrSync));
         HandoffWindowSwap.Install((fdr, at) => new SectorHandoffWindow(fdr, _tracker, fdrSync, at));
-        try
-        {
-            Cursor.Position = new Point(Shots.Host.Left + 300, Shots.Host.Top + 200);
-            // vatSys shows its window modally; this returns when it closes.
-            Shots.Host.BeginInvoke(new Action(() => MMI.OpenHandoffMenu(voz)));
-            await Task.Delay(1200);
 
-            var theirs = Application.OpenForms.Cast<Form>().Any(f => f.GetType().FullName == "vatsys.HandoffWindow");
-            var ours = Application.OpenForms.OfType<SectorHandoffWindow>().FirstOrDefault();
-            Console.WriteLine($"After MMI.OpenHandoffMenu: vatSys's Handoff window open: {theirs}; OzServer's open: {ours != null}");
-            if (ours != null)
-            {
-                Shots.SquareCorners(ours);
-                ours.Activate();
-                await Task.Delay(300);
-                Shots.Save(ours, "handoff-window");
-                ours.Close();
-            }
-        }
-        finally
-        {
-            HandoffWindowSwap.Uninstall();
-        }
+        await HandoffExample("isa-extending", "INL", new[] { "GUN" }, ("BN-ISA_CTR", new[] { "ISA", "INL", "ARL", "MNN", "WOL" }));
+        await HandoffExample("wol-split", "CBE", new[] { "GUN", "WOL" }, ("ML-BLA_CTR", new[] { "BLA", "SNO" }));
+        await HandoffExample("bla-has-both", "WOL", new[] { "GUN" }, ("ML-BLA_CTR", new[] { "BLA", "SNO" }));
+        await HandoffExample("bla-extending-gun", "KAT", new[] { "BLA", "GUN" }, ("ML__APP", new[] { "MAE" }), ("ML-HUO_CTR", new[] { "HUO" }));
+        await HandoffExample("nobody-next", "ARL", new[] { "GUN" }, ("ML-BLA_CTR", new[] { "BLA" }), ("ML-SNO_CTR", new[] { "SNO" }));
+        // Into Armidale's airspace through its subsector Moree.
+        await HandoffExample("mor-arl-online", "MOR", new[] { "INL" }, ("BN-ARL_CTR", new[] { "ARL" }));
+        await HandoffExample("mor-isa-extending", "MOR", new[] { "INL" }, ("BN-ISA_CTR", new[] { "ISA", "ARL" }));
+        await HandoffExample("mor-own-controller", "MOR", new[] { "INL" }, ("BN-ARL_CTR", new[] { "ARL" }), ("BN-MOR_CTR", new[] { "MOR" }));
+        await HandoffExample("mor-nobody", "MOR", new[] { "INL" }, ("ML-GUN_CTR", new[] { "GUN" }));
+        // Oxley into Yarrowee, both Mungo's subsectors.
+        await HandoffExample("ywe-under-mun", "YWE", new[] { "GUN" }, ("ML-MUN_CTR", new[] { "MUN" }));
+        await HandoffExample("ywe-has-elw", "ELW", new[] { "GUN" }, ("ML-BLA_CTR", new[] { "BLA" }), ("ML-YWE_CTR", new[] { "YWE", "ELW" }));
+
+        // Disabled: vatSys's own.
+        Shots.Set(typeof(OzServerMode), null, "_disabled", true);
+        Shots.Host.BeginInvoke(new Action(() => MMI.OpenHandoffMenu(voz)));
+        await Task.Delay(900);
+        var theirs = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f.GetType().FullName == "vatsys.HandoffWindow");
+        Console.WriteLine($"Handoff while disabled: vatSys's own opens: {theirs != null}; OzServer's: {Application.OpenForms.OfType<SectorHandoffWindow>().Any()}");
+        theirs?.Close();
+        Shots.Set(typeof(OzServerMode), null, "_disabled", false);
         await Task.Delay(300);
+    }
+
+    // Each holder is given the sectors named and, as OzServer does, everything under them nobody
+    // else was named for.
+    static async Task HandoffExample(string name, string next, string[] mine, params (string Callsign, string[] Sectors)[] others)
+    {
+        var type = typeof(OzServerOwnershipTracker);
+        var named = new HashSet<string>(mine.Concat(others.SelectMany(o => o.Sectors)));
+        List<SectorsVolumes.Sector> Expand(IEnumerable<string> sectors) => sectors
+            .SelectMany(s => PrimaryPosition.CoveredBy(Sector(s)).Where(c => c.Name == s || !named.Contains(c.Name)))
+            .Distinct().ToList();
+        var controlled = new Dictionary<string, OzServerControlledSectorOwnerDto>(StringComparer.OrdinalIgnoreCase);
+        foreach (var other in others)
+            foreach (var sector in Expand(other.Sectors))
+                controlled[sector.Name] = new OzServerControlledSectorOwnerDto { Cid = 1000009, Callsign = other.Callsign };
+        var under = new HashSet<string>(controlled.Keys);
+        Shots.Set(type, _tracker, "_owned", Expand(mine).Where(s => !under.Contains(s.Name)).ToList());
+        Shots.Set(type, _tracker, "_controlled", controlled);
+        Shots.SetOnline(others.Select(o => (o.Callsign, "Example")).ToArray());
+
+        var fdr = Mine("VOZ" + name.Length, into: next);
+        Cursor.Position = new Point(Shots.Host.Left + 300, Shots.Host.Top + 200);
+        Shots.Host.BeginInvoke(new Action(() => MMI.OpenHandoffMenu(fdr)));
+        await Task.Delay(1000);
+        var theirs = Application.OpenForms.Cast<Form>().Any(f => f.GetType().FullName == "vatsys.HandoffWindow");
+        if (Application.OpenForms.OfType<SectorHandoffWindow>().FirstOrDefault() is not { } ours)
+        {
+            Console.WriteLine($"Handoff {name}: OzServer's window did not open (vatSys's: {theirs})");
+            return;
+        }
+        var sectors = (List<(HandoffRouting.Route Route, HandoffRouting.Route? Under)>)Shots.Get(typeof(SectorHandoffWindow), ours, "_sectors")!;
+        var routes = sectors.Where(s => s.Under == null).Select(s => s.Route).ToList();
+        var sameList = sectors.Select(s => s.Route.Target.Name).OrderBy(n => n).SequenceEqual(_vatSysLists);
+        var chosen = (HandoffRouting.Route?)Shots.Get(typeof(SectorHandoffWindow), ours, "_next");
+        Console.WriteLine($"Handoff {name}: {string.Join("  ", routes.Where(r => r.Kind != HandoffRouting.RouteKind.Nobody).Select(r => $"{r.Target.Name}>{(r.Kind == HandoffRouting.RouteKind.Controller ? r.Address!.Callsign : r.Kind.ToString())}"))}; {sectors.Count} listed, same as vatSys's: {sameList}; next {next} -> {chosen?.Target.Name ?? "none"}; vatSys's open: {theirs}");
+        Shots.SquareCorners(ours);
+        ours.Activate();
+        await Task.Delay(300);
+        Shots.Save(ours, "handoff-" + name);
+        ours.Close();
+        await Task.Delay(200);
     }
 
     // A flight plan tracked by this controller from Benalla, with no radar track, whose route

@@ -8,8 +8,8 @@ using vatsys;
 
 namespace OzServerPlugin;
 
-// Shows "TAS" in a flight's label, where vatSys shows RAM, while TasAlertRule says so. Only TasMonitor
-// calls this, for flights this controller tracks.
+// Shows "TAS" in a flight's label, where vatSys shows RAM, while its filed TAS looks wrong
+// (TasLeg.OutBy). Only TasMonitor calls this, for flights this controller tracks.
 //
 // Lowest priority (P4) and no sound. The label has room for one alert, and vatSys picks it: those not
 // yet acknowledged first, by priority - so a new STCA or RAM shows over TAS, but TAS over a RAM
@@ -19,7 +19,16 @@ sealed class TasAlerts
 {
     const string Text = "TAS";
 
-    readonly Dictionary<string, TasAlertRule> _rules = new(StringComparer.OrdinalIgnoreCase);
+    // One flight, as TasMonitor found it.
+    public struct Check
+    {
+        // How far out it was at its last waypoint, or null to show nothing.
+        public int? OutBy;
+        public int? Tas;
+        public TasLeg Leg;
+    }
+
+    readonly HashSet<string> _showing = new(StringComparer.OrdinalIgnoreCase);
     IDisposable? _alerts;
 
     // As plugins load, on the UI thread. vatSys draws its labels on a thread of their own, and the
@@ -50,7 +59,7 @@ sealed class TasAlerts
     // Every flight checked this time. One that is missing - handed off, landed, out of coverage - is
     // no longer shown. From any thread; the alerts are changed on the UI thread, where the clicks on
     // them arrive, and in the order asked for.
-    public void Update(IReadOnlyDictionary<string, TasAlertRule.Check> checks)
+    public void Update(IReadOnlyDictionary<string, Check> checks)
     {
         if (_alerts == null)
             return;
@@ -61,7 +70,7 @@ sealed class TasAlerts
             {
                 // Disabled or disconnected since the flights were checked: shown now, nothing would
                 // take them off.
-                Apply(OzServerMode.FlightFeaturesOff || !Network.IsConnected ? new Dictionary<string, TasAlertRule.Check>() : checks);
+                Apply(OzServerMode.FlightFeaturesOff || !Network.IsConnected ? new Dictionary<string, Check>() : checks);
             }
             catch (Exception ex)
             {
@@ -70,47 +79,43 @@ sealed class TasAlerts
         });
     }
 
-    public void Clear() => Update(new Dictionary<string, TasAlertRule.Check>());
+    public void Clear() => Update(new Dictionary<string, Check>());
 
-    void Apply(IReadOnlyDictionary<string, TasAlertRule.Check> checks)
+    void Apply(IReadOnlyDictionary<string, Check> checks)
     {
-        foreach (var gone in _rules.Keys.Where(callsign => !checks.ContainsKey(callsign)).ToList())
-        {
-            if (_rules[gone].Showing != null)
-                Hide(gone, "no longer checked");
-            _rules.Remove(gone);
-        }
+        foreach (var callsign in _showing.Where(callsign => !checks.ContainsKey(callsign)).ToList())
+            Hide(callsign, "no longer checked");
 
         foreach (var pair in checks)
         {
-            if (!_rules.TryGetValue(pair.Key, out var rule))
-                _rules[pair.Key] = rule = new TasAlertRule();
-
-            var before = rule.Showing;
-            var now = rule.Next(pair.Value);
-            if (before == null && now is { } delta)
+            var showing = _showing.Contains(pair.Key);
+            if (pair.Value.OutBy is { } delta && !showing)
                 Show(pair.Key, delta, pair.Value);
-            else if (before != null && now == null)
-                Hide(pair.Key, pair.Value.Tas == pair.Value.ProjectedTas ? "within limits, or the leg no longer counts" : "TAS changed");
+            else if (pair.Value.OutBy == null && showing)
+                Hide(pair.Key, pair.Value.Tas == pair.Value.Leg.Last?.Tas ? "within two minutes at its last waypoint" : "TAS changed");
         }
     }
 
-    void Show(string callsign, int delta, TasAlertRule.Check check)
+    void Show(string callsign, int delta, Check check)
     {
+        _showing.Add(callsign);
         ((IAlertService)_alerts!).Activate(new CustomAlert(callsign, callsign, Text, AlertPriority.P4) { CanCancel = true });
-        ActionLog.Log("Tas", $"{callsign} is {Math.Abs(delta)}s {(delta > 0 ? "late" : "early")} on its estimate at TAS {check.Tas} - TAS shown in its label", new
+        TasLeg.Result last = check.Leg.Last!, previous = check.Leg.Previous!;
+        ActionLog.Log("Tas", $"{callsign} was {Out(previous)} at {previous.Waypoint} and {Out(last)} at {last.Waypoint}, at TAS {check.Tas} - TAS shown in its label", new
         {
             action = "tas_alert",
             fdr_callsign = callsign,
             delta_seconds = delta,
-            projected_seconds = check.Projected,
-            last_waypoint_seconds = check.AtLastWaypoint,
-            tas = check.Tas
+            tas = check.Tas,
+            waypoints = new[] { previous, last }.Select(r => new { waypoint = r.Waypoint, eto = r.Eto, ato = r.Ato, start = r.Start, delta_seconds = r.DeltaSeconds }).ToArray()
         });
     }
 
+    static string Out(TasLeg.Result result) => $"{Math.Abs(result.DeltaSeconds)}s {(result.DeltaSeconds > 0 ? "late" : "early")}";
+
     void Hide(string callsign, string why)
     {
+        _showing.Remove(callsign);
         ((IAlertService)_alerts!).Deactivate(callsign);
         ActionLog.Log("Tas", $"TAS taken off {callsign}'s label: {why}", new { action = "tas_alert_cleared", fdr_callsign = callsign, reason = why });
     }

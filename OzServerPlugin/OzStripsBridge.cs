@@ -43,8 +43,12 @@ static class OzStripsBridge
 
     // The departure frequency set on the flight's strip, as "123.0", or null: OzStrips not loaded,
     // its window closed, no strip for the flight, or none set on it.
-    public static string? DepartureFrequency(FDP2.FDR fdr)
+    public static string? DepartureFrequency(FDP2.FDR fdr) => DepartureFrequency(fdr, out _);
+
+    // hasStrip: whether there is a strip at all, with a frequency or without.
+    public static string? DepartureFrequency(FDP2.FDR fdr, out bool hasStrip)
     {
+        hasStrip = false;
         Find();
         if (_instance == null || _getStrip == null || _departureFrequency == null)
             return null;
@@ -58,6 +62,7 @@ static class OzStripsBridge
             var strip = _getStrip.Invoke(controller, new object[] { fdr });
             if (strip == null)
                 return null;
+            hasStrip = true;
 
             var text = _departureFrequency.GetValue(strip) as string;
             return string.IsNullOrWhiteSpace(text) ? null : Frequency.Match(text).Value is { Length: > 0 } match ? match : null;
