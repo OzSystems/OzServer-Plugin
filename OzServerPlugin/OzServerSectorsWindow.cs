@@ -2186,20 +2186,19 @@ public class OzServerSectorsWindow : WpfForm
     // raise a second dialog.
     void ReportRejections(List<OzServerSectorOwnershipRequestDto> rejected)
     {
-        foreach (var dto in rejected)
+        // One notice for each controller, however many sectors they turned down together.
+        foreach (var group in rejected.Where(dto => _reportedRejections.Add(dto.Id)).GroupBy(dto => dto.TargetCallsign).ToList())
         {
-            if (!_reportedRejections.Add(dto.Id))
-                continue;
-
-            var by = string.IsNullOrEmpty(dto.TargetCallsign) ? "the controller" : dto.TargetCallsign;
+            var by = string.IsNullOrEmpty(group.Key) ? "the controller" : group.Key;
+            var names = group.Where(dto => dto.Sector != null).Select(dto => dto.Sector!.Name).ToList();
 
             // The sector goes on its own line below the lead. Written in full it carries its own
             // position callsign, which inline beside the callsign of whoever denied the request
             // would read as two owners of one sector.
-            var message = dto.Sector?.Name is { } name
+            var message = names.Count > 0
                 ? $"{by} denied your request for:"
                   + Environment.NewLine + Environment.NewLine
-                  + SectorDescription.Describe(name)
+                  + string.Join(Environment.NewLine, names.Select(name => SectorDescription.Describe(name)))
                 : $"{by} denied your request.";
 
             // A flow position cannot fall back on claiming the sector some other way, so say so -
@@ -2211,7 +2210,8 @@ public class OzServerSectorsWindow : WpfForm
 
             ShowNotice(message, "Request denied");
 
-            _ = AcknowledgeRejectionAsync(dto.Id);
+            foreach (var dto in group)
+                _ = AcknowledgeRejectionAsync(dto.Id);
         }
     }
 
@@ -2286,6 +2286,7 @@ public class OzServerSectorsWindow : WpfForm
         });
         _requestedTreeSignature = signature;
 
+        TrySelectIncoming();
         UpdateRequestActionButtons();
         UpdateArrowButton();
         TrySelectHighlightedRequest();
@@ -2327,6 +2328,45 @@ public class OzServerSectorsWindow : WpfForm
         _highlightRequestSector = null;
         _requestedChangesView.SelectedNode = node;
         node.EnsureVisible();
+    }
+
+    // Until when a newly arrived request is to be selected, and whether the selection now is that one.
+    DateTime _selectIncomingUntil = DateTime.MinValue;
+    bool _incomingSelectedHere;
+
+    // Selects the incoming heading for a request that has just arrived, so one press of Accept answers
+    // it, whatever number of sectors it is for. Retried as the list is built, like HighlightRequest.
+    public void SelectIncomingRequests()
+    {
+        _selectIncomingUntil = DateTime.UtcNow.AddSeconds(15);
+        TrySelectIncoming();
+    }
+
+    // Never over anything the controller is in the middle of: a request they have selected, or changes
+    // they have staged, whose Apply button becomes Accept while the heading is selected. And only while
+    // everything waiting is from one controller, as the heading's Accept answers all of it.
+    void TrySelectIncoming()
+    {
+        var heading = _requestedChangesView.Nodes.FirstOrDefault(n =>
+            ReferenceEquals(n.Tag, CategoryTag) && n.Text == RequestedFromMeName);
+        var oneController = _requestsFromMe.Select(r => r.Controller).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1;
+
+        if (_incomingSelectedHere)
+        {
+            var stillSelected = heading != null && ReferenceEquals(_requestedChangesView.SelectedNode, heading);
+            if (stillSelected && !oneController)
+                _requestedChangesView.SelectedNode = null;
+            _incomingSelectedHere = stillSelected && oneController;
+        }
+
+        if (DateTime.UtcNow > _selectIncomingUntil || _requestsFromMe.Count == 0 || heading == null)
+            return;
+        _selectIncomingUntil = DateTime.MinValue;
+
+        if (!oneController || HasStagedEdits || _requestedChangesView.SelectedNode?.Tag is SectorChangeRequest or SectorsVolumes.Sector)
+            return;
+        _requestedChangesView.SelectedNode = heading;
+        _incomingSelectedHere = true;
     }
 
     void AddRequestNodes(SectorNode parent, List<SectorChangeRequest> requests, string emptyText,

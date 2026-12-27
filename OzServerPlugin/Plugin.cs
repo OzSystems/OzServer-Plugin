@@ -398,6 +398,7 @@ public class Plugin : IPlugin
         // Brought up whether it was closed, hidden or behind another window. Not focused when it
         // is already open: ShowWindow only shows and raises it.
         OpenSectorsWindow();
+        _sectorsWindow?.SelectIncomingRequests();
 
         ActionLog.Log("Requests", $"{arrived} new request group(s) announced - Sectors window opened");
     }

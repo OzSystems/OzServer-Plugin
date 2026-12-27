@@ -149,6 +149,8 @@ public class OzServerDeveloperMessageDto
 public class OzServerResumeResponseDto
 {
     [JsonProperty("resumed")] public List<string> Resumed { get; set; } = new();
+    // Held when this controller left, and held by somebody else now. Empty from an API before this.
+    [JsonProperty("not_resumed")] public List<string> NotResumed { get; set; } = new();
     // Tags the backend handed back: flights this controller was working before they dropped,
     // minus any another controller has since picked up. They come straight back rather than
     // flashing for acceptance - see TagResumeRecovery.

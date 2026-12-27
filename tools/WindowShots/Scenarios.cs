@@ -275,10 +275,27 @@ static class Scenarios
         await Shoot("take-sectors-disconnected", () => _tracker.ConfirmTakeDroppedAsync(heldDropped, askAgain: true));
 
         // Logging on to Benalla while Gundagai is covering it.
-        var position = _tracker.Owned
-            .Select(s => new OzServerSectorConflictDto { Sector = s.Name, Owner = Gundagai })
-            .ToList();
-        await Shoot("own-position-prompt", () => Shots.Call(type, _tracker, "ConfirmOwnPositionRequestAsync", position));
+        var position = _tracker.Owned.Select(s => s.Name).ToList();
+        await Shoot("own-position-prompt", () =>
+        {
+            new PositionRequestPrompt(_ => Gundagai.Callsign, _ => Task.CompletedTask).Offer(position, heldBefore: false);
+            return null;
+        });
+
+        // Back on Brisbane Approach a minute later, with Inverell holding all seven sectors.
+        var brisbane = new[] { "BAN", "BAS", "BDN", "BDS", "SHN", "BAC", "BAB" };
+        await Shoot("held-before-prompt", () =>
+        {
+            new PositionRequestPrompt(_ => "BN-INL_CTR", _ => Task.CompletedTask).Offer(brisbane, heldBefore: true);
+            return null;
+        });
+
+        // The other side of it: Brisbane Approach logs off while Inverell is on.
+        await Shoot("sectors-passed", () =>
+        {
+            new PassedSectorsNotice(_ => true).Add(brisbane.Select(name => (name, "BN_APP")).ToList());
+            return null;
+        }, settle: 2600);
 
         // A sector held by a controller without the plugin, when it is asked for rather than taken.
         var nl = Environment.NewLine;

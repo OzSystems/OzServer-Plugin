@@ -205,6 +205,10 @@ you are ready. Accepting hands over the sector and the aircraft you hold inside 
 | Anyone else took one of your sectors | The sector is theirs; your tags in it are left with nobody |
 | Five minutes passed | Your sectors go to whoever is covering the position above, or become available. Your tags are left with nobody |
 
+If someone else has your sectors when you reconnect within five minutes, one window lists them all.
+**Request Sectors**, or Transmit on any of them, asks each holder once for everything they have. When
+a controller goes offline and their sectors pass to you, a window says who left and what you now have.
+
 A tag left with nobody is still shown on everyone's scope — OzServer activates every flight it has
 seen in the last 15 minutes — but it is never taken into anyone's jurisdiction automatically.
 Whoever now holds the airspace picks it up. Tags only move by themselves in a sector handover, your

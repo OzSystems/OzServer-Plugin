@@ -6,6 +6,25 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-27
+
+### Added
+
+- **Get all your sectors back with one request.** Reconnect within five minutes and, if somebody else
+  now has your sectors, one window lists them all, extensions included. Press Request Sectors, or
+  Transmit on any of them, and each holder gets a single request to accept.
+- **A notice when sectors come to you.** When a controller goes offline and their sectors pass to you,
+  a window says who left and what you now have.
+
+### Changed
+
+- The question about your own position stays open until you answer it. It used to close after a minute
+  and count as a No. Pressing Transmit on your own position's line asks again.
+- An incoming request is already selected when the Sectors window opens for it, so Accept answers it.
+- A refused request for several sectors shows one notice, not one for each sector.
+- The 15-minute memory lines in the log now also say what vatSys's graphics objects are, and whose
+  timers are still running, to find what makes some sessions climb towards Windows's limit of 10,000.
+
 ## [0.5.2.1] - 2026-12-27
 
 ### Fixed

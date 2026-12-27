@@ -18,6 +18,8 @@ namespace OzServerPlugin;
 //    with the assembly that defines it, so a plugin that keeps creating controls shows by name. A
 //    WinForms control holds a USER object for its handle and usually a font and a brush as well,
 //    so leaked controls raise the GDI count with them;
+//  - the GDI objects by what they are, and the running timers by whose they are (GdiBreakdown,
+//    TimerBreakdown);
 //  - how much vatSys is holding - flight plans, radar tracks, maps - which separates a busy
 //    evening from a leak;
 //  - loaded assemblies and threads, each a classic slow leak of its own;
@@ -38,6 +40,8 @@ public static class MemoryBreakdown
         // Keyed by the top-level window: everything inside it, itself included.
         public readonly Dictionary<string, int> ByOwner = new(StringComparer.Ordinal);
         public readonly Dictionary<string, int> ByType = new(StringComparer.Ordinal);
+        // The running WinForms timers among them, by whose they are (TimerBreakdown).
+        public readonly Dictionary<string, int> Timers = new(StringComparer.Ordinal);
     }
 
     delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
@@ -96,6 +100,8 @@ public static class MemoryBreakdown
             var owner = Describe(top);
             var inside = 1;
             Add(counts.ByType, owner, 1);
+            if (TimerBreakdown.Describe(top) is { } timer)
+                Add(counts.Timers, timer, 1);
 
             // Every descendant, not only direct children.
             EnumChildWindows(top, (child, _) =>
@@ -264,9 +270,10 @@ public static class MemoryBreakdown
     const int TextTop = 6;
     const int ContextTop = 25;
 
-    // Three lines after each memory line - windows, objects, and ClosedWindowSweep's. userObjects is the total the memory line reported: windows
-    // are most of it, and menus, cursors, icons and hooks the rest.
-    public static void Log(uint userObjects)
+    // The lines after each memory line - windows, timers, GDI objects, what vatSys holds, and
+    // ClosedWindowSweep's. The totals are the ones the memory line reported: windows are most of
+    // the USER objects, and menus, cursors, icons and hooks the rest.
+    public static void Log(uint userObjects, uint gdiObjects)
     {
         try
         {
@@ -280,10 +287,37 @@ public static class MemoryBreakdown
                 by_owner = Largest(windows.ByOwner, ContextTop),
                 by_type = Largest(windows.ByType, ContextTop)
             });
+            ActionLog.Log("Perf", $"Timers: {windows.Timers.Values.Sum()} running - {Top(windows.Timers, TextTop)}", new
+            {
+                action = "memory_timers",
+                timers = windows.Timers.Values.Sum(),
+                by_owner = Largest(windows.Timers, ContextTop)
+            });
         }
         catch (Exception ex)
         {
             ActionLog.Log("Perf", $"Windows: could not be counted ({ex.Message})");
+        }
+
+        try
+        {
+            var gdi = GdiBreakdown.Read();
+            if (gdi == null)
+                ActionLog.Log("Perf", "GDI: Windows's table of them could not be read here");
+            else
+                ActionLog.Log("Perf", $"GDI: {gdi.Total} of {gdiObjects} objects - {Top(gdi.ByKind, 10)}; " +
+                                      $"most alike: {Top(gdi.Alike, TextTop)}", new
+                {
+                    action = "memory_gdi",
+                    counted = gdi.Total,
+                    gdi_objects = gdiObjects,
+                    by_kind = gdi.ByKind,
+                    alike = Largest(gdi.Alike, ContextTop)
+                });
+        }
+        catch (Exception ex)
+        {
+            ActionLog.Log("Perf", $"GDI: could not be counted ({ex.Message})");
         }
 
         try
