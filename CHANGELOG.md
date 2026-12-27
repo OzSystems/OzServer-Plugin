@@ -6,13 +6,15 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-27
+
 ### Added
 
 - **The Handoff window hands to whoever is covering a sector.** Pick INL while Isa is extending over
   it, and the aircraft goes to BN-ISA_CTR. It lists the same sectors as vatSys's own. A subsector
   shows as online only when it isn't in the same hands as its primary, and for one that is, the
-  primary is what's pressed in for Enter. The line underneath says who each goes to. Your own sectors
-  are shown in green, and offline ones are greyed out at the end.
+  primary is what's pressed in for Enter. The line underneath says who owns each. Your own sectors
+  have a green tint, and offline ones are greyed out at the end.
 
 ### Fixed
 

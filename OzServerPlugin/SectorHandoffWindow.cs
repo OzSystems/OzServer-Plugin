@@ -21,8 +21,8 @@ namespace OzServerPlugin;
 // What differs is what it lists, and who a sector goes to. vatSys lists every sector and hands to the
 // controller logged on as it, so one covered by someone else's extension reads as offline, and handing
 // to it drops the aircraft. Here each goes to whoever holds it (HandoffRouting): Moree while Armidale
-// is extending over it goes to BN-ARL_CTR. This controller's own are listed after those, in the
-// colour of their own tracks, and then the sectors nobody holds, greyed as vatSys greys them;
+// is extending over it goes to BN-ARL_CTR. This controller's own are listed after those, tinted with
+// the colour of their own tracks, and then the sectors nobody holds, greyed as vatSys greys them;
 // neither has anyone to hand to, and pressing one says so. A subsector in the same hands as its
 // primary is greyed among them, though pressing it still hands to whoever that is, and for one next
 // on the route it is the primary that is pressed in. The line under the buttons says who the sector
@@ -231,9 +231,8 @@ public sealed class SectorHandoffWindow : WpfForm
         // controller cannot be handed to yet.
         if (underPrimary || (!route.CanHandOff && route.Kind != HandoffRouting.RouteKind.Mine))
             button.Foreground = VatSysColours.GetColour(Colours.Identities.NonInteractiveText);
-        // This controller's own: the colour of their own tracks.
         else if (route.Kind == HandoffRouting.RouteKind.Mine)
-            button.Background = VatSysColours.GetColour(Colours.Identities.Jurisdiction);
+            button.Background = OwnBackground();
 
         button.MouseEnter += (_, _) => _view.Hint.Text = Describe(route);
         button.MouseLeave += (_, _) => ShowDefaultHint();
@@ -245,6 +244,20 @@ public sealed class SectorHandoffWindow : WpfForm
             HandOffTo(route);
         };
         return button;
+    }
+
+    // This controller's own: the window's background with a tint of the colour of their own tracks,
+    // enough to tell them apart without standing out.
+    static System.Windows.Media.Brush OwnBackground()
+    {
+        const double tint = 0.25;
+        var background = VatSysColours.GetColour(Colours.Identities.WindowBackground).Color;
+        var own = VatSysColours.GetColour(Colours.Identities.Jurisdiction).Color;
+        byte Mix(byte from, byte to) => (byte)Math.Round(from + (to - from) * tint);
+        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(
+            Mix(background.R, own.R), Mix(background.G, own.G), Mix(background.B, own.B)));
+        brush.Freeze();
+        return brush;
     }
 
     ButtonBase CallsignButton(NetworkATC atc)
@@ -346,11 +359,14 @@ public sealed class SectorHandoffWindow : WpfForm
             : "Pick the sector the aircraft is going into";
     }
 
+    // "Handoff to ELW - Owned by YWE": the sector its controller is logged on as, unless that is the
+    // one being handed to. A relief controller, logged on as no sector, goes by callsign.
     static string Describe(HandoffRouting.Route route)
     {
         if (!route.CanHandOff)
             return $"{route.Target.Name}: {route.Reason}";
 
-        return $"{route.Target.Name} goes to {route.Reason}";
+        return $"Handoff to {route.Target.Name}"
+               + (route.Address!.Equals(route.Target) ? "" : $" - Owned by {route.Address.Name}");
     }
 }

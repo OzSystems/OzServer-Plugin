@@ -537,7 +537,7 @@ static class Scenarios
         var routes = sectors.Where(s => s.Under == null).Select(s => s.Route).ToList();
         var sameList = sectors.Select(s => s.Route.Target.Name).OrderBy(n => n).SequenceEqual(_vatSysLists);
         var chosen = (HandoffRouting.Route?)Shots.Get(typeof(SectorHandoffWindow), ours, "_next");
-        Console.WriteLine($"Handoff {name}: {string.Join("  ", routes.Where(r => r.Kind != HandoffRouting.RouteKind.Nobody).Select(r => $"{r.Target.Name}>{(r.Kind == HandoffRouting.RouteKind.Controller ? r.Address!.Callsign : r.Kind.ToString())}"))}; {sectors.Count} listed, same as vatSys's: {sameList}; next {next} -> {chosen?.Target.Name ?? "none"}; vatSys's open: {theirs}");
+        Console.WriteLine($"Handoff {name}: {string.Join("  ", routes.Where(r => r.Kind != HandoffRouting.RouteKind.Nobody).Select(r => $"{r.Target.Name}>{(r.Kind == HandoffRouting.RouteKind.Controller ? r.Address!.Callsign : r.Kind.ToString())}"))}; {sectors.Count} listed, same as vatSys's: {sameList}; next {next} -> {chosen?.Target.Name ?? "none"}; line \"{((SectorHandoffView)Shots.Get(typeof(SectorHandoffWindow), ours, "_view")!).Hint.Text}\"; vatSys's open: {theirs}");
         Shots.SquareCorners(ours);
         ours.Activate();
         await Task.Delay(300);
