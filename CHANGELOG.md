@@ -6,6 +6,8 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-28
+
 ### Added
 
 - **Extended enroute sectors on the VSCS.** When a CTR controller is extending, each sector they have
