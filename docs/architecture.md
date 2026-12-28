@@ -89,6 +89,7 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | --- | --- |
 | `OzServerOwnershipTracker.cs` | Owned sectors, kept in step with `MMI.SectorsControlled` and VSCS in both directions |
 | `AfvSectorClaimer.cs` | Turns VSCS transmit state into sector claims and releases |
+| `VscsExtendedSectors.cs` | Draws a hotline and coldline on the VSCS Coord page for each enroute sector a CTR controller is extending over |
 | `VscsTransmitMemory.cs` | Remembers which VSCS lines were transmitting, for a reconnect |
 | `VatpacSectors.cs` | Switches off VatpacPlugin's own sector handling while OzServer is running |
 | `PrimaryPosition.cs` | Which sectors a position takes when its controller logs on |

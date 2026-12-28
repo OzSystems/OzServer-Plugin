@@ -6,6 +6,17 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+### Added
+
+- **Extended enroute sectors on the VSCS.** When a CTR controller is extending, each sector they have
+  gets its own hotline and coldline on the Coord page, with who has it underneath: BLA, *(GUN)*.
+  Pressing one calls that controller, and only the one pressed lights up. vatSys's own VSCS only: nothing changes with the VSCS Extension.
+
+### Changed
+
+- **Your own sectors look offline in the Handoff window.** They are greyed out at the end with the
+  offline ones, in place of the green tint.
+
 ### Fixed
 
 - **Closed right-click menus no longer leave a timer running.** vatSys starts one for every runway,

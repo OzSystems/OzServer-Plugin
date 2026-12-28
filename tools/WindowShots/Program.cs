@@ -283,6 +283,22 @@ static class Shots
         DwmSetWindowAttribute(form.Handle, 33, ref doNotRound, sizeof(int));
     }
 
+    // As Save, but copied off the screen: PrintWindow does not see what Direct2D draws. The window
+    // is put in front first.
+    public static void SaveScreen(Form form, string name)
+    {
+        form.TopMost = true;
+        form.Refresh();
+        Application.DoEvents();
+        System.Threading.Thread.Sleep(150);
+        GetWindowRect(form.Handle, out var window);
+        using var picture = new Bitmap(window.Right - window.Left, window.Bottom - window.Top, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(picture))
+            g.CopyFromScreen(window.Left, window.Top, 0, 0, picture.Size);
+        picture.Save(Path.Combine(_output, name + ".png"), ImageFormat.Png);
+        Console.WriteLine($"{name}.png  {picture.Width}x{picture.Height}  \"{form.Text}\"");
+    }
+
     // The window as the desktop draws it, without its shadow, whatever is in front of it.
     public static void Save(Form form, string name)
     {

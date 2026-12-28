@@ -21,9 +21,9 @@ namespace OzServerPlugin;
 // What differs is what it lists, and who a sector goes to. vatSys lists every sector and hands to the
 // controller logged on as it, so one covered by someone else's extension reads as offline, and handing
 // to it drops the aircraft. Here each goes to whoever holds it (HandoffRouting): Moree while Armidale
-// is extending over it goes to BN-ARL_CTR. This controller's own are listed after those, tinted with
-// the colour of their own tracks, and then the sectors nobody holds, greyed as vatSys greys them;
-// neither has anyone to hand to, and pressing one says so. A subsector in the same hands as its
+// is extending over it goes to BN-ARL_CTR. After those come the sectors nobody holds and this
+// controller's own, greyed together as vatSys greys an offline one; neither has anyone to hand to,
+// and pressing one says so. A subsector in the same hands as its
 // primary is greyed among them, though pressing it still hands to whoever that is, and for one next
 // on the route it is the primary that is pressed in. The line under the buttons says who the sector
 // under the mouse goes to.
@@ -46,8 +46,7 @@ public sealed class SectorHandoffWindow : WpfForm
     readonly FdrSync _fdrSync;
     readonly SectorHandoffView _view;
 
-    // The sectors with who each goes to: online, then this controller's own, then the greyed ones, by
-    // name.
+    // The sectors with who each goes to: online, then the greyed ones, by name.
     readonly List<(HandoffRouting.Route Route, HandoffRouting.Route? Under)> _sectors;
     // The next sector on the route, or the primary it is worked under: pressed in, and what Enter
     // hands to when somebody holds it. Null when there is none.
@@ -79,8 +78,8 @@ public sealed class SectorHandoffWindow : WpfForm
         using (PrimaryPosition.OnePass())
         {
             _sectors = HandoffRouting.Sectors(tracker)
-                .OrderBy(s => s.Under != null || s.Route.Kind == HandoffRouting.RouteKind.Nobody || s.Route.Dropped ? 2
-                    : s.Route.Kind == HandoffRouting.RouteKind.Mine ? 1 : 0)
+                .OrderBy(s => s.Under != null || s.Route.Dropped
+                    || s.Route.Kind is HandoffRouting.RouteKind.Nobody or HandoffRouting.RouteKind.Mine ? 1 : 0)
                 .ThenBy(s => s.Route.Target.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
@@ -211,12 +210,10 @@ public sealed class SectorHandoffWindow : WpfForm
         button.Height = ButtonHeight;
         button.Focusable = false;
         button.ToolTip = Describe(route);
-        // Greyed when offline, as in vatSys's window, when worked under its primary, or when its
-        // controller cannot be handed to yet.
-        if (underPrimary || (!route.CanHandOff && route.Kind != HandoffRouting.RouteKind.Mine))
+        // Greyed when offline, as in vatSys's window, when this controller's own, when worked under
+        // its primary, or when its controller cannot be handed to yet.
+        if (underPrimary || !route.CanHandOff)
             button.Foreground = VatSysColours.GetColour(Colours.Identities.NonInteractiveText);
-        else if (route.Kind == HandoffRouting.RouteKind.Mine)
-            button.Background = OwnBackground();
 
         button.MouseEnter += (_, _) => _view.Hint.Text = Describe(route);
         button.MouseLeave += (_, _) => ShowDefaultHint();
@@ -228,20 +225,6 @@ public sealed class SectorHandoffWindow : WpfForm
             HandOffTo(route);
         };
         return button;
-    }
-
-    // This controller's own: the window's background with a tint of the colour of their own tracks,
-    // enough to tell them apart without standing out.
-    static System.Windows.Media.Brush OwnBackground()
-    {
-        const double tint = 0.25;
-        var background = VatSysColours.GetColour(Colours.Identities.WindowBackground).Color;
-        var own = VatSysColours.GetColour(Colours.Identities.Jurisdiction).Color;
-        byte Mix(byte from, byte to) => (byte)Math.Round(from + (to - from) * tint);
-        var brush = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(
-            Mix(background.R, own.R), Mix(background.G, own.G), Mix(background.B, own.B)));
-        brush.Freeze();
-        return brush;
     }
 
     ButtonBase CallsignButton(NetworkATC atc)

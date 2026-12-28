@@ -70,11 +70,16 @@ static class Scenarios
         await Try("developer message", DeveloperMessage);
         await Try("developer reply", DeveloperReply);
         await Try("selcal debug", SelcalDebug);
+        await Try("vscs", Vscs);
         await Try("handoff", Handoff);
     }
 
     static async Task Try(string what, Func<Task> scenario)
     {
+        // WINDOWSHOTS_ONLY=vscs runs that one alone.
+        if (Environment.GetEnvironmentVariable("WINDOWSHOTS_ONLY") is { Length: > 0 } only && only != what)
+            return;
+
         try
         {
             await scenario();
@@ -467,6 +472,172 @@ static class Scenarios
         Shots.Save(window, "selcal-debug");
         window.Close();
         await Task.Delay(300);
+    }
+
+    // ---- vscs ---------------------------------------------------------------------------------
+
+    // vatSys's own VSCS, with Gundagai extending over Benalla, Mungo and Huon. Before and after the
+    // extended sectors are added, during a call, and as clicked.
+    static async Task Vscs()
+    {
+        var type = typeof(OzServerOwnershipTracker);
+        var (owned, controlledBefore) = (Shots.Get(type, _tracker, "_owned"), Shots.Get(type, _tracker, "_controlled"));
+        var assembly = typeof(MMI).Assembly;
+        var online = new[] { "ML-GUN_CTR", "BN-ARL_CTR", "BN-TSN_FSS", "ML_APP", "SY_TWR" };
+        Shots.SetOnline(online.Select(c => (c, "Example")).ToArray());
+
+        var controlled = new Dictionary<string, OzServerControlledSectorOwnerDto>(StringComparer.OrdinalIgnoreCase);
+        void Hold(string callsign, params string[] sectors)
+        {
+            foreach (var sector in sectors.SelectMany(s => PrimaryPosition.CoveredBy(Sector(s))))
+                if (!controlled.ContainsKey(sector.Name))
+                    controlled[sector.Name] = new OzServerControlledSectorOwnerDto { Cid = 1000009, Callsign = callsign };
+        }
+        // Approach holding an enroute sector, and a flight service station another: neither shows.
+        Hold("ML_APP", "MAE", "HYD");
+        Hold("BN-TSN_FSS", "TSN", "ASP");
+        Hold("ML-GUN_CTR", "GUN", "BLA", "MUN", "HUO");
+        Hold("BN-ARL_CTR", "ARL");
+        Shots.Set(type, _tracker, "_owned", new List<SectorsVolumes.Sector>());
+        Shots.Set(type, _tracker, "_controlled", controlled);
+
+        // The lines vatSys would have made (Audio.UpdateVSCSLines).
+        var audio = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(Audio));
+        var make = typeof(VSCSLine).GetConstructors(BindingFlags.NonPublic | BindingFlags.Instance).Single();
+        var lines = new List<VSCSLine>();
+        foreach (var atc in Network.GetOnlineATCs)
+            foreach (var kind in new[] { VSCSLineTypes.Coldline, VSCSLineTypes.Hotline })
+                lines.Add((VSCSLine)make.Invoke(new object[] { atc, kind, atc.Callsign, false }));
+        Shots.Set(typeof(Audio), audio, "vscsLines", lines);
+        Shots.Set(typeof(Audio), audio, "vscsFrequencies", new List<VSCSFrequency>());
+        Shots.Set(typeof(Audio), null, "Instance", audio);
+        // Calls possible, or every button is greyed: voice connected, at both ends.
+        HarmonyLoader.Install();
+        VoiceConnected();
+
+        var window = (Form)Activator.CreateInstance(assembly.GetType("vatsys.VSCSWindow", true)!, true)!;
+        window.ClientSize = new Size(700, 480);
+        window.Location = new Point(100, 100);
+        window.Show(Shots.Host);
+        await Task.Delay(700);
+        Shots.SquareCorners(window);
+        Shots.SaveScreen(window, "vscs-vatsys");
+
+        VscsExtendedSectors.Install(_tracker);
+        await Task.Delay(1200);
+        Shots.SaveScreen(window, "vscs-extended");
+
+        var control = Shots.Get(window.GetType(), window, "vscsControl")!;
+        var extras = (System.Collections.IEnumerable)Shots.Get(typeof(VscsExtendedSectors), null, "_extras")!;
+        foreach (var extra in extras)
+        {
+            var (real, shown) = ((VSCSLine)Shots.Get(extra.GetType(), extra, "Real")!, (VSCSLine)Shots.Get(extra.GetType(), extra, "Shown")!);
+            Console.WriteLine($"VSCS extra: {shown.Type} {shown.Sector.Name} {Shots.Get(extra.GetType(), extra, "HeldBy")} -> {real.Type} {real.Name}");
+        }
+        // What a click on each button reaches: only ever a line vatSys has.
+        var spots = ((System.Collections.IEnumerable)Shots.Get(control.GetType(), control, "clickspots")!).Cast<object>()
+            .Select(s => Shots.Get(s.GetType(), s, "Id")).OfType<VSCSLine>().ToList();
+        Console.WriteLine($"VSCS buttons: {spots.Count}; all vatSys's own lines: {spots.All(lines.Contains)}; to GUN: {spots.Count(l => l.Name == "ML-GUN_CTR")}; Audio.VSCSLines still {Audio.VSCSLines.Count} of {lines.Count}");
+
+        // Calls with Gundagai, made by clicking. Only the button pressed is lit, whichever it was.
+        var gun = lines.Single(l => l.Name == "ML-GUN_CTR" && l.Type == VSCSLineTypes.Coldline);
+        FakeCalls();
+        async Task Click(string sector)
+        {
+            var known = (System.Collections.IDictionary)Shots.Get(typeof(VscsExtendedSectors), null, "_spots")!;
+            var spot = ((System.Collections.IEnumerable)Shots.Get(control.GetType(), control, "clickspots")!).Cast<object>().First(s =>
+                ReferenceEquals(Shots.Get(s.GetType(), s, "Id"), gun)
+                && (known.Contains(s) ? ((VSCSLine)Shots.Get(known[s]!.GetType(), known[s]!, "Shown")!).Sector.Name : "GUN") == sector);
+            var area = Shots.Get(spot.GetType(), spot, "Area")!;
+            float Of(string edge) => (float)Shots.Get(area.GetType(), area, edge)!;
+            control.GetType().GetMethod("OnMouseUp", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(control, new object[]
+                { new MouseEventArgs(MouseButtons.Left, 1, (int)(Of("Left") + Of("Right")) / 2, (int)(Of("Top") + Of("Bottom")) / 2, 0) });
+            await Task.Delay(700);
+        }
+        string Lit()
+        {
+            var closed = (System.Collections.IDictionary)Shots.Get(typeof(VscsExtendedSectors), null, "_closed")!;
+            var lit = ((System.Collections.IEnumerable)Shots.Get(typeof(VscsExtendedSectors), null, "_extras")!).Cast<object>()
+                .Select(e => (VSCSLine)Shots.Get(e.GetType(), e, "Shown")!)
+                .Concat(lines.Where(l => !closed.Contains(l))).Where(l => l.State != VSCSLineStates.Closed).Select(l => $"{l.Sector.Name} {l.Type}");
+            return $"line {gun.State}, lit: {string.Join(", ", lit)}";
+        }
+        await Click("MUN");
+        Shots.SaveScreen(window, "vscs-call");
+        Console.WriteLine("VSCS MUN pressed: " + Lit());
+        await Click("HUO");
+        Console.WriteLine("VSCS then HUO: " + Lit());
+        await Click("GUN");
+        Console.WriteLine("VSCS then GUN: " + Lit());
+        await Click("MUN");
+        Console.WriteLine("VSCS then MUN again: " + Lit());
+        await Click("GUN");
+        Console.WriteLine("VSCS GUN pressed: " + Lit());
+        await Click("GUN");
+        Shots.Set(typeof(VSCSLine), gun, "state", VSCSLineStates.Inbound);
+        await Task.Delay(700);
+        Console.WriteLine("VSCS GUN ringing: " + Lit());
+        await Click("BLA");
+        Console.WriteLine("VSCS answered on BLA: " + Lit());
+        await Click("BLA");
+        Console.WriteLine("VSCS BLA again: " + Lit());
+
+        // Benalla goes to its own controller, and Gundagai keeps SNO, one of its subsectors.
+        foreach (var sector in PrimaryPosition.CoveredBy(Sector("BLA")).Where(s => s.Name != "MAE"))
+            controlled.Remove(sector.Name);
+        foreach (var sector in PrimaryPosition.CoveredBy(Sector("SNO")))
+            controlled[sector.Name] = new OzServerControlledSectorOwnerDto { Cid = 1000009, Callsign = "ML-GUN_CTR" };
+        Shots.Set(typeof(VscsExtendedSectors), null, "_stale", true);
+        await Task.Delay(700);
+        Console.WriteLine("VSCS after BLA is handed on, SNO kept: " + string.Join(", ", VscsExtendedSectors.ExtendedBy("ML-GUN_CTR", _tracker).Select(s => s.Name)));
+
+        // Disabled: vatSys's page again.
+        Shots.Set(typeof(OzServerMode), null, "_disabled", true);
+        await Task.Delay(700);
+        var disabled = ((System.Collections.IEnumerable)Shots.Get(control.GetType(), control, "clickspots")!).Cast<object>().Count(s => Shots.Get(s.GetType(), s, "Id") is VSCSLine);
+        Console.WriteLine($"VSCS while disabled: {disabled} buttons for {lines.Count} lines; failed: {Shots.Get(typeof(VscsExtendedSectors), null, "_failed")}");
+        Shots.Set(typeof(OzServerMode), null, "_disabled", false);
+
+        // Its repaint timer would otherwise run on, and vatSys take the rest for a session with voice.
+        ((System.Timers.Timer)Shots.Get(control.GetType(), control, "flashTimer")!).Dispose();
+        window.Dispose();
+        Shots.Set(typeof(Audio), null, "Instance", null);
+        Shots.Set(type, _tracker, "_owned", owned);
+        Shots.Set(type, _tracker, "_controlled", controlledBefore);
+    }
+
+    // Kept apart: compiling a method loads what it uses, and this uses Harmony.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void VoiceConnected()
+    {
+        var yes = new HarmonyLib.HarmonyMethod(typeof(Scenarios), nameof(Yes));
+        var harmony = new HarmonyLib.Harmony("windowshots.voice");
+        harmony.Patch(typeof(MMI).Assembly.GetType("vatsys.Mumble", true)!.GetProperty("IsConnected")!.GetGetMethod(), prefix: yes);
+        harmony.Patch(typeof(NetworkATC).GetProperty("Mumble")!.GetGetMethod(), prefix: yes);
+    }
+
+    // Calls that go nowhere: only the line's state changes.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void FakeCalls()
+    {
+        var harmony = new HarmonyLib.Harmony("windowshots.calls");
+        foreach (var (method, fake) in new[] { ("OutboundVSCSLine", nameof(LineOpen)), ("OpenVSCSLine", nameof(LineOpen)), ("CloseVSCSLine", nameof(LineClosed)) })
+            harmony.Patch(typeof(Audio).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance), prefix: new HarmonyLib.HarmonyMethod(typeof(Scenarios), fake));
+    }
+
+    static bool LineOpen(VSCSLine __0) => SetLine(__0, VSCSLineStates.Open);
+    static bool LineClosed(VSCSLine __0) => SetLine(__0, VSCSLineStates.Closed);
+
+    static bool SetLine(VSCSLine line, VSCSLineStates state)
+    {
+        Shots.Set(typeof(VSCSLine), line, "state", state);
+        return false;
+    }
+
+    static bool Yes(ref bool __result)
+    {
+        __result = true;
+        return false;
     }
 
     // ---- handoff ------------------------------------------------------------------------------
