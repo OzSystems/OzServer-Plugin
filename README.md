@@ -189,7 +189,7 @@ Your own logged-on position is never released this way.
 
 If the airspace you are claiming is held by someone else, a prompt shows what is owned and by whom.
 Choose **Accept** to send them a request, or **Reject** to take only the uncontested part. Nothing
-is ever requested without that answer.
+is ever requested without that answer. The VSCS line stays on Transmit whichever you choose.
 
 When a request arrives for you, the Settings menu flashes, a tone plays and the requested airspace
 is shaded on your scope. No window is put over your traffic: answer it from the Sectors window when
