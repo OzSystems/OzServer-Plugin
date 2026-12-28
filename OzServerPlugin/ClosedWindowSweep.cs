@@ -42,6 +42,13 @@ namespace OzServerPlugin;
 // by reflection, and if a later runtime moves it the sweep says so once and does nothing more.
 // Removal itself is the public Application.RemoveMessageFilter.
 //
+// It also stops the timers of closed menus. vatSys builds a new GenericContextMenu for every
+// runway, STAR, direct-to or CPDLC menu opened, each with a MenuRenderer that starts a timer to
+// flash its items. vatSys disposes the old menu but not its renderer, so the timer ticks twice a
+// second for the life of the process and keeps the menu with it. ML-BLA_CTR had 164 timers running
+// after three hours on 27 Dec. Only a renderer whose menu is disposed is touched, through its own
+// Dispose, which does nothing but dispose the timer.
+//
 // Not while OzServer is disabled: disabled means the plugin changes nothing in vatSys, and a
 // disabled session is the baseline the Perf memory lines are compared against.
 public static class ClosedWindowSweep
@@ -56,6 +63,7 @@ public static class ClosedWindowSweep
     static Dictionary<string, int> _released = new(StringComparer.Ordinal);
     static int _releasedTotal;
     static int _stillOpen = -1;
+    static int _menuTimers;
 
     public static void Start()
     {
@@ -87,7 +95,7 @@ public static class ClosedWindowSweep
     // filter list is per thread.
     public static int Sweep()
     {
-        if (OzServerMode.Disabled || _unavailable)
+        if (OzServerMode.Disabled)
             return 0;
 
         // Only on vatSys's UI thread. RunOnUiThread runs its work inline when there is no main form
@@ -96,7 +104,33 @@ public static class ClosedWindowSweep
         if (Application.OpenForms["MainForm"] is not Control main || main.InvokeRequired)
             return 0;
 
-        return SweepThisThread();
+        StopClosedMenuTimers();
+        return _unavailable ? 0 : SweepThisThread();
+    }
+
+    // On the thread whose menus they are, like the sweep: a timer is stopped on its own thread.
+    // Returns how many were stopped.
+    public static int StopClosedMenuTimers()
+    {
+        var stopped = 0;
+        foreach (var hwnd in MemoryBreakdown.MessageOnlyWindows())
+        {
+            try
+            {
+                if (TimerBreakdown.ClosedMenuRenderer(hwnd) is not { } renderer)
+                    continue;
+                renderer.Dispose();
+                stopped++;
+            }
+            catch (Exception)
+            {
+                // Left running, as it would have been.
+            }
+        }
+
+        lock (Gate)
+            _menuTimers += stopped;
+        return stopped;
     }
 
     // The sweep itself, on whichever thread calls it. Separate so it can be exercised without a
@@ -183,12 +217,14 @@ public static class ClosedWindowSweep
     public static void Log()
     {
         Dictionary<string, int> released;
-        int total, open;
+        int total, open, menuTimers;
         lock (Gate)
         {
             released = _released;
             total = _releasedTotal;
             open = _stillOpen;
+            menuTimers = _menuTimers;
+            _menuTimers = 0;
             _released = new Dictionary<string, int>(StringComparer.Ordinal);
             _releasedTotal = 0;
         }
@@ -197,14 +233,16 @@ public static class ClosedWindowSweep
             return;
 
         ActionLog.Log("Perf",
-            total == 0
+            (total == 0
                 ? $"Closed windows: none to release; {open} open"
-                : $"Closed windows: released {total} that vatSys was still holding - {MemoryBreakdown.Top(released, 6)}; {open} open",
+                : $"Closed windows: released {total} that vatSys was still holding - {MemoryBreakdown.Top(released, 6)}; {open} open") +
+            $"; stopped {menuTimers} closed menus' timers",
             new
             {
                 action = "closed_windows",
                 released = total,
                 open,
+                menu_timers_stopped = menuTimers,
                 by_type = MemoryBreakdown.Largest(released, 25),
                 available = !_unavailable
             });

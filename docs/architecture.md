@@ -79,7 +79,7 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | `GdiBreakdown.cs` | The GDI objects by kind, and which are alike (one font, one size of bitmap) |
 | `TimerBreakdown.cs` | The running WinForms timers by whose they are, and whether what they are for has been closed |
 | `PluginWork.cs` | The plugin's own share of the work since the last memory line: handler and UI-thread time, allocation, API volume |
-| `ClosedWindowSweep.cs` | Releases the closed windows vatSys keeps registered as message filters and never collects |
+| `ClosedWindowSweep.cs` | Releases the closed windows vatSys keeps registered as message filters and never collects, and stops the flash timers of closed menus |
 | `WeakSet.cs` | A set of vatSys flight records that does not keep them alive |
 | `MmiSectorWatch.cs` | Logs what removes a sector from `MMI.SectorsControlled` |
 
@@ -89,6 +89,7 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | --- | --- |
 | `OzServerOwnershipTracker.cs` | Owned sectors, kept in step with `MMI.SectorsControlled` and VSCS in both directions |
 | `AfvSectorClaimer.cs` | Turns VSCS transmit state into sector claims and releases |
+| `VscsExtendedSectors.cs` | Draws a hotline and coldline on the VSCS Coord page for each enroute sector a CTR controller is extending over |
 | `VscsTransmitMemory.cs` | Remembers which VSCS lines were transmitting, for a reconnect |
 | `VatpacSectors.cs` | Switches off VatpacPlugin's own sector handling while OzServer is running |
 | `PrimaryPosition.cs` | Which sectors a position takes when its controller logs on |

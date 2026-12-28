@@ -255,6 +255,9 @@ public class Plugin : IPlugin
             ? new SectorHandoffWindow(fdr, _ownershipTracker, _fdrSync, location)
             : null);
 
+        // The sectors other enroute controllers are extending over, on the VSCS Coord page.
+        VscsExtendedSectors.Install(_ownershipTracker);
+
         // Under Tools, not Settings: switching OzServer off acts on the running session, like
         // vatSys's own Disable Filters and Disable GRIB Winds. vatSys appends plugin Tools items
         // at the bottom of that menu.

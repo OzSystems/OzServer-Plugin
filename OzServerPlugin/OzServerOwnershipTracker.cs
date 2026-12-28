@@ -494,12 +494,19 @@ public class OzServerOwnershipTracker
     bool IsReliefCovered(SectorsVolumes.Sector sector) =>
         _controlled.TryGetValue(sector.Name, out var owner) && PrimaryPosition.IsFlowCallsign(owner.Callsign);
 
-    // Sectors this session handed to another controller (see ReconcileMmiWithOwned). Their VSCS
-    // line is left alone and may still be transmitting, which is enough for VatpacPlugin to put the
-    // sector back into MMI - and the claim pass would then ask for airspace this controller has
-    // just agreed to give. Cleared once nobody else holds the sector or it is this session's again;
+    // Sectors this session handed to another controller (see ReconcileMmiWithOwned), or transmits on
+    // without having been given them (LeaveWithHolders). Their VSCS line is left alone and may still
+    // be transmitting, which is enough for VatpacPlugin to put the sector back into MMI - and the
+    // claim pass would then ask for airspace this controller has just agreed to give, or has just
+    // said No to asking for. Cleared once nobody else holds the sector or it is this session's again;
     // taking it back on purpose is a transmit press, which asks the new owner.
     readonly HashSet<string> _givenAway = new(StringComparer.OrdinalIgnoreCase);
+
+    public void LeaveWithHolders(IEnumerable<string> names)
+    {
+        lock (_withheldGate)
+            _givenAway.UnionWith(names.Where(n => _controlled.ContainsKey(n)));
+    }
 
     bool IsGivenAway(string name)
     {
@@ -2086,8 +2093,7 @@ public class OzServerOwnershipTracker
     // One or more of the sectors a claim for `sector` covers is owned by someone else - GUN
     // extending into WOL while BLA owns WOL's sub-sector SNO, say. Claims whatever the conflict
     // left uncontested, then requests what should be requested. The contested sectors are
-    // pulled back out of MMI.SectorsControlled and their VSCS lines taken off Transmit:
-    // AfvSectorClaimer.CheckActive adds a primary's whole group to MMI before any of this is known,
+    // pulled back out of MMI.SectorsControlled, their VSCS lines left as they are: AfvSectorClaimer.CheckActive adds a primary's whole group to MMI before any of this is known,
     // and a sector must not sit there as if owned when OzServer disagrees.
     async Task HandleConflictAsync(SectorsVolumes.Sector sector, IReadOnlyList<OzServerSectorConflictDto> conflicts)
     {
@@ -2245,12 +2251,9 @@ public class OzServerOwnershipTracker
             if (remaining.Count != MMI.SectorsControlled.Count(s => !s.IsDummy))
                 MMI.SetControlledSectors(remaining);
 
-            foreach (var contestedSector in contested)
-            {
-                var freq = Audio.VSCSFrequencies.FirstOrDefault(f => f.Name == contestedSector.Callsign);
-                if (freq is { Transmit: true })
-                    freq.Transmit = false;
-            }
+            // A line still transmitting is no reason to claim them again. This session's own position
+            // is not among them: it goes on being asked for.
+            LeaveWithHolders(contested.Where(s => IsTransmittingOn(s) && !ownPosition.Any(c => c.Sector == s.Name)).Select(s => s.Name));
         });
     }
 

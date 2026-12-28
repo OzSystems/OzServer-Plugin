@@ -898,8 +898,10 @@ public class AfvSectorClaimer
     // shown everything that would come with it.
     //
     //   Accept - the request goes to the holder, and the Sectors window opens on it.
-    //   Reject - (also closing the prompt, or leaving it for a minute) the line goes back to
-    //            Receive, since the controller has decided not to work this airspace.
+    //   Reject - (also closing the prompt, or leaving it for a minute) nothing is requested.
+    //
+    // The line stays on Transmit whatever the answer: the controller put it there, and only they
+    // take it off.
     //
     // Nothing is put on the scope until the holder accepts; then the sector and its tags arrive the
     // ordinary way. A flow position sees an extra note - it may only take airspace this way, as
@@ -919,7 +921,7 @@ public class AfvSectorClaimer
         {
             _tracker.HoldForTransmitPrompt(PrimaryPosition.CoveredBy(sector).Select(s => s.Name));
             DeferOnUiThread(() => RemoveHeldFromMmi(sector, owner.Cid));
-            _ = TakeDroppedFromTransmitAsync(frequency, sector, owner);
+            _ = TakeDroppedFromTransmitAsync(sector, owner);
             return;
         }
 
@@ -990,7 +992,7 @@ public class AfvSectorClaimer
                 if (prompt.Answer)
                     _ = RequestFromTransmitAsync(sector);
                 else
-                    BackToReceive(frequency, sector);
+                    LeaveWithHolder(sector);
             })();
 
             if (System.Windows.Forms.Application.OpenForms["MainForm"] is System.Windows.Forms.Form mainForm)
@@ -1003,9 +1005,9 @@ public class AfvSectorClaimer
     }
 
     // The sector and whatever under it the same dropped controller, or controller without the
-    // plugin, holds, which is what a claim of it takes. Yes claims it (staying on Transmit, as
-    // pressed); No goes back to Receive.
-    async System.Threading.Tasks.Task TakeDroppedFromTransmitAsync(VSCSFrequency frequency, SectorsVolumes.Sector sector, OzServerControlledSectorOwnerDto owner)
+    // plugin, holds, which is what a claim of it takes. Yes claims it; No leaves it. The line stays on
+    // Transmit either way.
+    async System.Threading.Tasks.Task TakeDroppedFromTransmitAsync(SectorsVolumes.Sector sector, OzServerControlledSectorOwnerDto owner)
     {
         var held = PrimaryPosition.CoveredBy(sector)
             .Where(s => _tracker.ControlledByOthers.TryGetValue(s.Name, out var o) && o.Unanswerable && o.SameHolder(owner))
@@ -1027,7 +1029,7 @@ public class AfvSectorClaimer
 
         if (!take)
         {
-            RunOnUiThread(() => BackToReceive(frequency, sector));
+            RunOnUiThread(() => LeaveWithHolder(sector));
             return;
         }
 
@@ -1041,23 +1043,20 @@ public class AfvSectorClaimer
             RunOnUiThread(() => SectorRequested?.Invoke(sector.Name));
     }
 
-    // Declined: off Transmit, onto Receive - what vatSys's own Receive button does. Taken out of MMI
-    // already (RemoveHeldFromMmi), so the TransmitChanged this raises finds nothing to drop or
-    // release, and nothing of anyone else's is touched.
-    void BackToReceive(VSCSFrequency frequency, SectorsVolumes.Sector sector)
+    // Declined: off the scope, and not asked about again for its line still transmitting, only for
+    // another press. The line itself is left alone.
+    void LeaveWithHolder(SectorsVolumes.Sector sector)
     {
         if (OzServerMode.Disabled)
             return;
 
-        _tracker.ReleaseTransmitPromptHold(PrimaryPosition.CoveredBy(sector).Select(s => s.Name));
+        var group = PrimaryPosition.CoveredBy(sector).Select(s => s.Name).ToList();
+        _tracker.LeaveWithHolders(group);
+        _tracker.ReleaseTransmitPromptHold(group);
         RemoveHeldFromMmi(sector, _tracker.ControlledByOthers.TryGetValue(sector.Name, out var owner) ? owner.Cid : (int?)null);
 
-        ActionLog.Log("Request", $"Did not request {sector.Name} - its VSCS line is back on Receive",
+        ActionLog.Log("Request", $"Did not request {sector.Name}",
             new { action = "transmit_held_declined", sector = sector.Name, own_callsign = Network.Me?.Callsign });
-
-        if (frequency.Transmit)
-            frequency.Transmit = false;
-        frequency.Receive = true;
     }
 
     // Takes the sector, and whatever under it is not ours, back out of MMI - never this session's

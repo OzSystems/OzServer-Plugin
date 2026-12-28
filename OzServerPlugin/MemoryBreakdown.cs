@@ -86,14 +86,7 @@ public static class MemoryBreakdown
         // EnumWindows leaves out message-only windows, and WinForms parks every control that has a
         // handle but no parent under one of those - which is exactly where controls taken off a
         // form and never disposed end up.
-        var seen = 0;
-        for (var hwnd = FindWindowEx(MessageOnlyParent, IntPtr.Zero, null, null);
-             hwnd != IntPtr.Zero && seen < MaxTopLevel;
-             hwnd = FindWindowEx(MessageOnlyParent, hwnd, null, null), seen++)
-        {
-            if (GetWindowThreadProcessId(hwnd, out var pid) != 0 && pid == mine)
-                topLevel.Add(hwnd);
-        }
+        topLevel.AddRange(MessageOnlyWindows());
 
         foreach (var top in topLevel)
         {
@@ -116,6 +109,22 @@ public static class MemoryBreakdown
         }
 
         return counts;
+    }
+
+    // This process's message-only windows. A WinForms timer runs on one of its own.
+    public static List<IntPtr> MessageOnlyWindows()
+    {
+        var mine = GetCurrentProcessId();
+        var windows = new List<IntPtr>();
+        var seen = 0;
+        for (var hwnd = FindWindowEx(MessageOnlyParent, IntPtr.Zero, null, null);
+             hwnd != IntPtr.Zero && seen < MaxTopLevel;
+             hwnd = FindWindowEx(MessageOnlyParent, hwnd, null, null), seen++)
+        {
+            if (GetWindowThreadProcessId(hwnd, out var pid) != 0 && pid == mine)
+                windows.Add(hwnd);
+        }
+        return windows;
     }
 
     // "Assembly:Type" for a window WinForms knows, which is what names the plugin; the Win32 class
