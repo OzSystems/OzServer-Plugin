@@ -35,6 +35,34 @@
         <Setter Property="TextBlock.LineHeight" Value="{x:Static wpf:VatSysFonts.Small}" />
     </Style>
 
+    <!-- A tick box: a sunken square, with a tick in it when ticked, and its label. The whole row clicks. -->
+    <Style x:Key="TickBoxStyle" TargetType="{x:Type CheckBox}">
+        <Setter Property="Foreground" Value="{toolbox:VatSysColour InteractiveText}" />
+        <Setter Property="FontSize" Value="{x:Static wpf:VatSysFonts.WinVerySmall}" />
+        <Setter Property="Margin" Value="0,2" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type CheckBox}">
+                    <StackPanel Orientation="Horizontal" Background="Transparent">
+                        <controls:BeveledBorder Width="18" Height="18" BevelType="Sunken"
+                                                BorderThickness="{x:Static controls:Bevel.BorderThickness}">
+                            <Path x:Name="Tick" Data="M 2,6 L 5,10 L 11,2" StrokeThickness="2" Visibility="Collapsed"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                  Stroke="{TemplateBinding Foreground}" />
+                        </controls:BeveledBorder>
+                        <ContentPresenter Margin="8,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- The root of every view: the window background, and text drawn as vatSys's GDI draws it. -->
     <Style x:Key="ViewStyle" TargetType="{x:Type UserControl}">
         <Setter Property="Background" Value="{toolbox:VatSysColour WindowBackground}" />

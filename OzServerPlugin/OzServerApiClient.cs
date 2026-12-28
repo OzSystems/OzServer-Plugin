@@ -155,6 +155,9 @@ public class OzServerResumeResponseDto
     // minus any another controller has since picked up. They come straight back rather than
     // flashing for acceptance - see TagResumeRecovery.
     [JsonProperty("flights")] public List<string> Flights { get; set; } = new();
+    // Those of Flights whose aircraft is not in a sector this controller holds, such as one accepted
+    // early. Empty from an API before this, which leaves them out of Flights as well.
+    [JsonProperty("flights_outside")] public List<string> FlightsOutside { get; set; } = new();
     [JsonProperty("sync")] public OzServerSyncDto? Sync { get; set; }
 }
 
@@ -773,13 +776,17 @@ public class OzServerApiClient
     // one: a claim expands through the dataset's responsible sectors, and the parts of that
     // expansion somebody is logged on as are not this controller's to take. See
     // PrimaryPosition.StaffedCoveredSectors.
+    //
+    // releaseOnly gives up each sector by itself, where release takes everything it covers too.
     public Task<OzServerCommitResponseDto> CommitAsync(
         IEnumerable<string> claim, IEnumerable<string> release, IEnumerable<string> request,
-        IEnumerable<string> exclude, bool takeDropped = false, bool takeExternal = false) =>
+        IEnumerable<string> exclude, bool takeDropped = false, bool takeExternal = false,
+        IEnumerable<string>? releaseOnly = null) =>
         PostAsync<OzServerCommitResponseDto>("/sectors/commit", new
         {
             claim = claim.ToArray(),
             release = release.ToArray(),
+            release_only = (releaseOnly ?? Array.Empty<string>()).ToArray(),
             request = request.ToArray(),
             exclude = exclude.ToArray(),
             take_dropped = takeDropped,

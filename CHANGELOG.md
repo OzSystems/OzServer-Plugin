@@ -6,6 +6,30 @@ tagged `v<version>` on GitHub, and the plugin DLL's FileVersion is the same numb
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-28
+
+### Added
+
+- **Give sectors to a controller without OzServer.** When someone logs on without the plugin and you
+  have their sectors, a window asks which to give them. All are ticked; untick any you want to keep.
+  Your VSCS goes to Receive on the ones you give.
+- **Every TMA frequency on the VSCS.** Log on to an approach or departure position and the rest of that
+  TMA's lines are added under your own, idle. Press **Transmit** on one to take or request it.
+  Sydney's leave out SY-D_APP and SY-DE_APP, as vatSys holds eight lines.
+
+### Changed
+
+- **Your departures are always picked up, never flashed.** When you are the departure controller for a
+  flight, its tag is yours as it takes off. Until now that only happened in the first of your sectors,
+  and in the others the tag flashed for you to accept.
+- **The update notice asks if you want to restart.** **Yes** closes vatSys and opens it again for you.
+  **No** closes the notice, and the update applies the next time you start vatSys.
+- **Tags you accepted early come back after a dropout.** Reconnecting now restores every tag still in
+  your name, even if the aircraft wasn't in your airspace yet. Any that can't be restored are still
+  activated, so you can pick them up.
+- **Extended sectors stay on vatSys's own VSCS when you use the VSCS Extension.** Show the default VSCS
+  window from the extension and the extra buttons are there. The extension's own window is unchanged.
+
 ## [0.5.4] - 2026-12-28
 
 ### Added

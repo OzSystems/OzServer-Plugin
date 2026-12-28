@@ -66,7 +66,7 @@ public class FdrSync
         MemoryBreakdown.Track("FdrSync.landingChecked", () => _landingChecked.Count);
         MemoryBreakdown.Track("FdrSync.sentRouteKeys", () => _sentRouteKeys.Count);
         MemoryBreakdown.Track("FdrSync.labelStateKeys", () => _labelStateKeys.Count);
-        _tracker.TagsResumed += (_, callsigns) => NoteResume(callsigns);
+        _tracker.TagsResumed += (_, tags) => NoteResume(tags.Callsigns);
 
         // Whatever is still queued belongs to the session that ended. FlushAsync holds it while
         // disconnected, so unless cleared it would go out after reconnecting - naming this

@@ -162,7 +162,8 @@ public class Plugin : IPlugin
         // A tag vatSys let go without the controller dropping it - its pilot disconnected, or it was
         // lost moments after a restore - is taken back.
         _fdrSync.TagLost += lost => _tagResumeRecovery.Retake(lost);
-        _fdrResumeActivation = new FdrResumeActivation();
+        _fdrResumeActivation = new FdrResumeActivation(callsign =>
+            !_ownershipTracker.WhenResumeSettled.IsCompleted || _tagResumeRecovery.IsOutstanding(callsign));
         _inboundActivation = new InboundActivation(_ownershipTracker);
         _labelStateMirror = new LabelStateMirror();
         // After the tracker, whose OwnershipChanged tells it a sector moved.
@@ -257,6 +258,8 @@ public class Plugin : IPlugin
 
         // The sectors other enroute controllers are extending over, on the VSCS Coord page.
         VscsExtendedSectors.Install(_ownershipTracker);
+        // This controller's own departures are theirs as they take off, with no flash.
+        DeparturePickup.Install(_departureAuthority.IsForMe);
 
         // Under Tools, not Settings: switching OzServer off acts on the running session, like
         // vatSys's own Disable Filters and Disable GRIB Winds. vatSys appends plugin Tools items

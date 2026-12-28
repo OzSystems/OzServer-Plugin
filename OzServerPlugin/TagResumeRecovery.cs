@@ -10,10 +10,9 @@ namespace OzServerPlugin;
 // restores what the backend has confirmed is this controller's.
 //
 // The backend applies every ownership rule before answering (POST /sectors/resume): a flight
-// another controller picked up in the meantime stays with them, and one that has flown out of the
-// airspace this controller took back is not returned. It decides that from the controlling_cid and
-// current_sector FdrSync keeps current on each record. The list arriving here is therefore the
-// answer, and this makes vatSys agree with it.
+// another controller picked up in the meantime stays with them, and the rest come back, wherever the
+// aircraft is. It decides that from the controlling_cid FdrSync keeps current on each record. The
+// list arriving here is therefore the answer, and this makes vatSys agree with it.
 //
 // The answer arrives a fraction of a second after Network.Connected, usually before vatSys can act
 // on it. After a vatSys restart nothing is in memory: flight plans, radar tracks, the sector grant
@@ -38,6 +37,9 @@ public class TagResumeRecovery
     // still outstanding - logged if it never comes back.
     readonly Dictionary<string, string> _pending = new(StringComparer.OrdinalIgnoreCase);
     DateTime _deadline = DateTime.MinValue;
+    // Those of _pending the backend has outside every sector held here: accepted early, still in the
+    // sector before.
+    readonly HashSet<string> _outside = new(StringComparer.OrdinalIgnoreCase);
     // So the wait is logged once per resume rather than on every retry.
     bool _waitLogged;
 
@@ -51,7 +53,7 @@ public class TagResumeRecovery
     public TagResumeRecovery(OzServerOwnershipTracker tracker)
     {
         _tracker = tracker;
-        _tracker.TagsResumed += (_, callsigns) => Begin(callsigns);
+        _tracker.TagsResumed += (_, tags) => Begin(tags.Callsigns, tags.Outside);
 
         // A list left over from an ended session must not be worked against whatever position this
         // client connects as next.
@@ -60,6 +62,7 @@ public class TagResumeRecovery
             lock (_gate)
             {
                 _pending.Clear();
+                _outside.Clear();
                 _retakeSector.Clear();
                 _retakeUntil.Clear();
                 // Labels read for the session that ended, possibly from another server.
@@ -79,9 +82,17 @@ public class TagResumeRecovery
         }, null, RetryInterval, RetryInterval);
     }
 
+    // Whether this is still trying to take `callsign` back. FdrResumeActivation leaves it alone until
+    // then, and activates it if this gives up.
+    public bool IsOutstanding(string callsign)
+    {
+        lock (_gate)
+            return _pending.ContainsKey(callsign);
+    }
+
     // A new resume replaces whatever an earlier one left outstanding: the backend's latest answer is
     // complete, not an addition to the previous one.
-    void Begin(IReadOnlyList<string> callsigns)
+    void Begin(IReadOnlyList<string> callsigns, IReadOnlyList<string> outside)
     {
         if (OzServerMode.FlightFeaturesOff)
             return;
@@ -97,6 +108,8 @@ public class TagResumeRecovery
             _labelStateRead = wanted.Count == 0;
             foreach (var callsign in wanted)
                 _pending[callsign] = "no flight plan loaded";
+            _outside.Clear();
+            _outside.UnionWith(outside);
 
             _deadline = DateTime.UtcNow + RetryWindow;
             _waitLogged = false;
@@ -139,6 +152,7 @@ public class TagResumeRecovery
             _pending[lost.Callsign] = lost.Reason;
             _retakeSector[lost.Callsign] = lost.SectorName;
             _retakeUntil[lost.Callsign] = DateTime.UtcNow + lost.Window;
+            _outside.Remove(lost.Callsign);
         }
 
         // Its label as OzServer last had it - nothing has been pushed for the tag since it was lost.
@@ -315,11 +329,18 @@ public class TagResumeRecovery
                 continue;
             }
 
-            // A tag lost moments ago, not by the controller - see Retake.
+            // A tag lost moments ago, not by the controller - see Retake. Or one the backend has in
+            // somebody else's airspace and still in this controller's name: accepted early, so where
+            // the aircraft is says nothing about whose it is. That goes on the sector it is in by
+            // now if held here, or on this session's own.
             bool isRetake;
             string? retakeSector;
             lock (_gate)
+            {
                 isRetake = _retakeSector.TryGetValue(fdr.Callsign, out retakeSector);
+                if (!isRetake && _outside.Contains(fdr.Callsign))
+                    isRetake = true;
+            }
             if (isRetake)
             {
                 if (!FdrSync.IsPilotOnline(fdr.Callsign))
@@ -329,7 +350,8 @@ public class TagResumeRecovery
                 }
 
                 var target = mine.FirstOrDefault(s => string.Equals(s.Name, retakeSector, StringComparison.OrdinalIgnoreCase))
-                             ?? SectorLocator.Resolve(fdr, mine);
+                             ?? SectorLocator.Resolve(fdr, mine)
+                             ?? (retakeSector == null ? OwnSector(mine) : null);
                 if (target == null)
                 {
                     waiting[fdr.Callsign] = "no held sector to take it on";
@@ -438,6 +460,12 @@ public class TagResumeRecovery
         if (outOfTime.Count > 0)
             ActionLog.Log("Tag", $"Could not restore in time: {Describe(outOfTime)}");
     }
+
+    // The sector this session is logged on to, or the first held.
+    static SectorsVolumes.Sector? OwnSector(List<SectorsVolumes.Sector> mine) =>
+        PositionCallsign.SectorOf(Network.Me?.Callsign) is { } own && mine.FirstOrDefault(s => s.Equals(own)) is { } held
+            ? held
+            : mine.FirstOrDefault();
 
     static string Describe(Dictionary<string, string> waiting) =>
         string.Join(", ", waiting.OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)

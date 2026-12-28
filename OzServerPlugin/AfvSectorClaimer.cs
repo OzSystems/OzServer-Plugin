@@ -128,6 +128,7 @@ public class AfvSectorClaimer
         _memoryTouchTimer = new System.Threading.Timer(
             _ => RunOnUiThread(TouchMemory), null, MemoryTouchInterval, MemoryTouchInterval);
         VscsLines.AwaitingRestore = name => _transmitToRestore.Contains(name);
+        VscsLines.YetToRestore = () => _transmitToRestore;
         VscsLines.WaitsForPrimary = WaitsForOwnLine;
         ResubscribeTransmitChanged();
     }

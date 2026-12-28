@@ -17,7 +17,8 @@ namespace OzServerPlugin;
 //     with what this session owns is released.
 //   - A controller who arrives during this session is handed nothing. They request their position
 //     and this controller accepts it (see HandleArrivalAsync), so the airspace and the aircraft in
-//     it move only when the controller working them agrees.
+//     it move only when the controller working them agrees. One without the plugin cannot request
+//     it, so this controller is asked instead (SectorOfferPrompt).
 //   - A controller who leaves frees the top-down cover withheld for them, which is taken back.
 //
 // Constructed unconditionally by Plugin: a controller who never opens the Sectors window still has
@@ -25,6 +26,8 @@ namespace OzServerPlugin;
 public class PrimaryPositionWatcher
 {
     readonly OzServerOwnershipTracker _tracker;
+    // Asks about giving an arrival their sectors, when they have no plugin to request them with.
+    readonly SectorOfferPrompt _offer;
 
     // Every callsign online, observers included and regardless of IsRealATC. Presence, not
     // eligibility: this decides whether somebody is new.
@@ -59,6 +62,7 @@ public class PrimaryPositionWatcher
     public PrimaryPositionWatcher(OzServerOwnershipTracker tracker)
     {
         _tracker = tracker;
+        _offer = new SectorOfferPrompt(tracker);
 
         Network.OnlineATCChanged += (_, _) => RunOnUiThread(OnOnlineAtcChanged);
         // A new session gets a new baseline: everyone on the online list it joins was there first.
@@ -67,6 +71,7 @@ public class PrimaryPositionWatcher
 
     void ResetBaseline()
     {
+        _offer.Reset();
         _onlineCallsigns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _handled.Clear();
         _hasBaseline = false;
@@ -129,7 +134,10 @@ public class PrimaryPositionWatcher
         var departed = _onlineCallsigns.Where(callsign => !present.Contains(callsign)).ToList();
 
         if (departed.Count > 0)
+        {
+            _offer.Left(departed);
             TakeBackCoverFrom(departed);
+        }
 
         // Arrived: a real controller, not already handled, and not present in any form at the last
         // update - the clause a flag flicker cannot satisfy.
@@ -289,6 +297,9 @@ public class PrimaryPositionWatcher
                     their_group = theirs.Select(s => s.Name).ToArray(),
                     held = held.ToArray()
                 });
+            // One without the plugin cannot request anything - see SectorOfferPrompt.
+            if (held.Count > 0)
+                RunOnUiThread(() => _offer.Arrived(atc.Callsign));
             return;
         }
 

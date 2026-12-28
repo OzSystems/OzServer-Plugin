@@ -207,6 +207,16 @@ public sealed class DepartureAuthority
         OnUiThread(() => Apply(fdr));
     }
 
+    // Whether a flight just departed is the one settled for this controller. Called from vatSys's own
+    // departure step (DeparturePickup), on any thread. Not for a departure time put back after a
+    // reconnect: that flight left long ago, and is for TagResumeRecovery or the controller.
+    public bool IsForMe(FDP2.FDR fdr) =>
+        !Off && !string.IsNullOrEmpty(fdr.Callsign)
+        && DateTime.UtcNow.Ticks - Interlocked.Read(ref _answeredAt) <= AnswerLasts.Ticks
+        && _answer.TryGetValue(fdr.Callsign, out var next)
+        && string.Equals(next.ControllerCallsign, Network.Callsign, StringComparison.OrdinalIgnoreCase)
+        && DepartureWatch.IsTakeOff(fdr.ATD, _connectedAt, DateTime.UtcNow);
+
     // ---- the take-off log ---------------------------------------------------------------------
     //
     // One line for each departure that was settled for this controller, or came to them all the same:

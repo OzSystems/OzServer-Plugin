@@ -13,10 +13,12 @@ namespace OzServerPlugin;
 // scrolls.
 //
 // Subclasses supply only the buttons: SectorConflictPromptWindow asks Yes/No and
-// SectorNoticeWindow reports with a single OK (or, for the update notice, a single Restart).
+// SectorNoticeWindow reports with a single OK (or, for the update notice, Yes/No).
 public abstract class SectorMessageWindow : WpfForm
 {
     readonly MessageView _view;
+
+    protected MessageView MessageView => _view;
 
     protected SectorMessageWindow(string message, string caption)
     {
@@ -36,5 +38,5 @@ public abstract class SectorMessageWindow : WpfForm
 
     // One button along the bottom, after any added before it - so AddButton(Accept), AddButton(Reject)
     // puts Accept on the left.
-    protected void AddButton(string text, Action onClick) => _view.AddButton(text, onClick);
+    protected System.Windows.Controls.Button AddButton(string text, Action onClick) => _view.AddButton(text, onClick);
 }
