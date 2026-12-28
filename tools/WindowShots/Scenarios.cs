@@ -315,6 +315,18 @@ static class Scenarios
             return null;
         });
 
+        // Melbourne Approach logs on without the plugin while this controller has their sectors.
+        await Shoot("give-sectors", () =>
+        {
+            var theirs = PrimaryPosition.CoveredBy(Sector("MAE")).Where(s => s.Name != "MDN").ToList();
+            var window = new SectorOfferWindow((string)Shots.Static(typeof(SectorOfferPrompt), "Message", "ML_APP", theirs)!, "Give sectors");
+            window.SetSectors(theirs.Select(s => (s.Name, SectorDescription.Describe(s))).ToList());
+            ((System.Windows.Controls.StackPanel)((OzServerPlugin.Wpf.MessageView)Shots.Get(typeof(SectorMessageWindow), window, "_view")!).FindName("Choices")!)
+                .Children.OfType<System.Windows.Controls.CheckBox>().Last().IsChecked = false;
+            window.Show(Shots.Host);
+            return null;
+        });
+
         // The update notice, for the version this build is.
         var running = Assembly.GetExecutingAssembly().GetName().Version!;
         await Shoot("update-window", () => Shots.Static(typeof(PluginUpdater), "AnnounceAsync", running, running));
@@ -582,6 +594,19 @@ static class Scenarios
         await Click("BLA");
         Console.WriteLine("VSCS BLA again: " + Lit());
 
+        // The page is hidden during a call on MUN, which ends; the next is made elsewhere (the VSCS Extension
+        // does both). It is on GUN's own button when the page is back, not MUN's.
+        SetLine(gun, VSCSLineStates.Closed);
+        await Click("MUN");
+        Console.WriteLine("VSCS MUN pressed, then hidden: " + Lit());
+        window.Hide();
+        SetLine(gun, VSCSLineStates.Closed);
+        SetLine(gun, VSCSLineStates.Open);
+        window.Show();
+        await Task.Delay(700);
+        Console.WriteLine("VSCS shown during the next call: " + Lit());
+        SetLine(gun, VSCSLineStates.Closed);
+
         // Benalla goes to its own controller, and Gundagai keeps SNO, one of its subsectors.
         foreach (var sector in PrimaryPosition.CoveredBy(Sector("BLA")).Where(s => s.Name != "MAE"))
             controlled.Remove(sector.Name);
@@ -630,7 +655,8 @@ static class Scenarios
 
     static bool SetLine(VSCSLine line, VSCSLineStates state)
     {
-        Shots.Set(typeof(VSCSLine), line, "state", state);
+        // The property, as vatSys does: it raises StateChanged.
+        typeof(VSCSLine).GetProperty(nameof(VSCSLine.State))!.SetValue(line, state);
         return false;
     }
 

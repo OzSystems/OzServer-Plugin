@@ -115,6 +115,12 @@ public sealed class DepartureHandoff
             return;
         }
 
+        // Offered here and this controller's own: picked up, not left flashing. DeparturePickup has
+        // nearly always done it by now.
+        if (DeparturePickup.IsOffered(fdr)
+            && string.Equals(Receiver(fdr, _tracker).Choice?.Callsign, Network.Callsign, StringComparison.OrdinalIgnoreCase))
+            DeparturePickup.Accept(fdr, "airborne");
+
         switch (DepartureWatch.Next(fdr.IsTrackedByMe, fdr.IsTracked && !fdr.IsTrackedByMe,
                     fdr.State == FDP2.FDR.FDRStates.STATE_HANDOVER_FIRST, waited))
         {

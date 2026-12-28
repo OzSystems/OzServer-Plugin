@@ -105,6 +105,8 @@ All source is in [`OzServerPlugin/`](../OzServerPlugin).
 | `OzServerSectorsWindow.cs` | The Owned / Planned Changes / Available–Controlled window |
 | `SectorConflictPromptWindow.cs` | vatSys-styled Accept/Reject prompt |
 | `PositionRequestPrompt.cs` | The one question for a controller's own position and what they held before a reconnect |
+| `SectorOfferPrompt.cs`, `SectorOfferWindow.cs` | Asks which sectors to give a controller who logged on to their position without the plugin |
+| `TmaLines.cs` | Adds the rest of a TMA's lines to the VSCS |
 | `PassedSectorsNotice.cs` | Says when a controller went offline and their sectors came here |
 | `SectorNoticeWindow.cs` | One-way notice with an OK button |
 | `SectorMessageWindow.cs` | Shared chrome for the two dialogs above |

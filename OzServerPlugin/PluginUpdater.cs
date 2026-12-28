@@ -289,11 +289,9 @@ public class PluginUpdater
         }
     }
 
-    // Tells the controller a new version has been found, in a window of its own, and recommends
-    // they update - which is restarting vatSys, since the new DLL is already in place and the
-    // running session cannot swap itself. Its one button, "Restart", does that for them. Putting
-    // the update off is deliberately not offered - no second button, nothing in the text - though
-    // the title bar's close button still dismisses the window, leaving the update for the next
+    // Tells the controller a new version has been found, in a window of its own, and asks whether
+    // to restart vatSys now: the new DLL is already in place and the running session cannot swap
+    // itself. Yes restarts it for them; No closes the window, and the update applies at the next
     // start. A window rather than a line in the Errors window, which read as one more error and
     // was left unread for whole sessions.
     //
@@ -303,7 +301,7 @@ public class PluginUpdater
     static Task AnnounceAsync(Version installed, Version? running) =>
         ShowNoticeAsync(
             mainForm => new SectorNoticeWindow(
-                UpdateMessage(installed, canRestart: true), NoticeCaption, "Restart", () => RestartVatSys(mainForm)),
+                UpdateMessage(installed, canRestart: true), NoticeCaption, () => RestartVatSys(mainForm)),
             () => OzErrors.Add(new OzServerNotice(UpdateMessage(installed, canRestart: false).Replace(Environment.NewLine, " ")), "OzServer"));
 
     // Tells the controller that the version now running was installed as vatSys started
@@ -348,8 +346,8 @@ public class PluginUpdater
         ifNoMainWindow?.Invoke();
     }
 
-    // "Restart": closes vatSys and starts it again, so the controller does not have to reopen it by
-    // hand.
+    // Yes on the update notice: closes vatSys and starts it again, so the controller does not have
+    // to reopen it by hand.
     //
     // vatSys is closed through its main window, so its own exit path runs - its disconnect prompt
     // when connected, and the plugin's graceful sector release with it - and everything it saves on
@@ -392,12 +390,14 @@ public class PluginUpdater
     {
         var nl = Environment.NewLine;
         var how = canRestart
-            ? "Press Restart to apply it - vatSys will close and re-open itself."
+            ? "It applies the next time vatSys starts."
             : "When convenient, please close and re-open your vatSys Client to apply the updates.";
+        var question = canRestart ? "Do you want to restart vatSys now?" + nl + nl : "";
 
         return $"OzServer {Display(installed)} has been downloaded!" + nl + nl
                + "OzServer has had an update. " + how + " Your AFV Frequencies, Sectors and Aircraft Tags "
                + "will all be saved for when you reconnect." + nl + nl
+               + question
                + "Thank you, OzServer Dev Team";
     }
 

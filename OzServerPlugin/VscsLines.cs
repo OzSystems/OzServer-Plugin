@@ -29,7 +29,7 @@ namespace OzServerPlugin;
 // nor transmitting, and not a position this controller holds - to make room.
 static class VscsLines
 {
-    const int MaxLines = 8;
+    public const int MaxLines = 8;
 
     // How long a line is waited for: its AFV station lookup, and after a reconnect the network's
     // confirmation of the session as a controller (as AfvSectorClaimer's transmit restore waits).
@@ -97,6 +97,22 @@ static class VscsLines
     // Whether a line, by name, is one a reconnect has yet to put back on Transmit. Set by
     // AfvSectorClaimer.
     public static Func<string, bool>? AwaitingRestore { private get; set; }
+    // The lines it has yet to put back, by name.
+    public static Func<IReadOnlyCollection<string>>? YetToRestore { private get; set; }
+
+    // How many lines are on their way that are not on the panel yet, besides `except`: asked for here,
+    // or transmitting before a reconnect. Room is left for them.
+    public static int StillToCome(IEnumerable<string> except)
+    {
+        List<string> coming;
+        lock (_pending)
+            coming = _pending.Keys.ToList();
+        return coming
+            .Concat(YetToRestore?.Invoke() ?? Array.Empty<string>())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Except(except, StringComparer.OrdinalIgnoreCase)
+            .Count(name => !Audio.VSCSFrequencies.Any(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)));
+    }
 
     // Whether a line, by name, has to stay off Transmit until the logon position's line is on, so
     // that one is the primary frequency. Set by AfvSectorClaimer (WaitsForOwnLine).
@@ -136,6 +152,7 @@ static class VscsLines
     {
         _tracker = tracker;
         Audio.VSCSFrequenciesChanged += (_, _) => UiThread.Guard(ApplyPending)();
+        TmaLines.Initialise();
         // Transmit is refused until the network has confirmed the session as a controller - the
         // gate vatSys's own Transmit button uses - so a resume's lines wait for it.
         Network.ValidATCChanged += (_, _) => UiThread.Guard(ApplyPending)();
@@ -455,6 +472,42 @@ static class VscsLines
             station = forSector.Callsign
         });
         return true;
+    }
+
+    // Puts the lines of sectors just given to somebody else on Receive: still heard, no longer talked
+    // on. Receive first: with both off, even for a moment, the line reads as gone idle, which gives the
+    // sector up (AfvSectorClaimer.CheckActive). A sector with no line on the panel is left without one.
+    public static void ReceiveOn(IEnumerable<SectorsVolumes.Sector> sectors, string reason)
+    {
+        if (OzServerMode.Disabled || !Network.IsConnected)
+            return;
+
+        foreach (var sector in sectors)
+        {
+            var station = sector.Callsign;
+            if (string.IsNullOrEmpty(station) || string.Equals(station, PositionCallsign.OwnConnection, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            // Not to be switched on after all, if it was still on its way.
+            lock (_pending)
+                _pending.Remove(station);
+
+            var line = Audio.VSCSFrequencies.FirstOrDefault(f => string.Equals(f.Name, station, StringComparison.OrdinalIgnoreCase));
+            if (line == null || (line.Receive && !line.Transmit))
+                continue;
+
+            line.Receive = true;
+            line.Transmit = false;
+            ActionLog.Log("Primary", $"Put receive on {sector.Name} - {reason}",
+                new { action = "vscs_receive_given_up", sector = sector.Name, station, reason });
+        }
+    }
+
+    // Whether `station`'s line is being asked for here.
+    public static bool IsPending(string station)
+    {
+        lock (_pending)
+            return _pending.ContainsKey(station);
     }
 
     static bool IsHeldHere(string station)

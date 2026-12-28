@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -30,8 +31,9 @@ namespace OzServerPlugin;
 // pressing one of those during the call does nothing, rather than hang up. A call coming in shows on
 // the controller's own button, as vatSys does not say which sector it is about.
 //
-// None of this happens while the VSCS Extension (github.com/YuKitsune/VSCSExtension) is running: it
-// has a window of its own in place of this page, and its lines are left alone.
+// The VSCS Extension (github.com/YuKitsune/VSCSExtension) has a window of its own, and can show this one
+// beside it. It reads Audio.VSCSLines, so the extra buttons are here and never there. A call made in its
+// window shows here on the controller's own button.
 //
 // VSCSControlDX is internal and draws the page in one method, so this is done with Harmony patches
 // (see HarmonyLoader). Whatever goes wrong, vatSys's own page is what shows.
@@ -59,8 +61,9 @@ public static class VscsExtendedSectors
     }
 
     // The sector of the extra button each call was made or answered on, by its controller's line. A
-    // line with a call and nothing here was used by its own button.
-    static readonly Dictionary<VSCSLine, SectorsVolumes.Sector> _pressed = new();
+    // line with a call and nothing here was used by its own button. Concurrent, as vatSys can end a call
+    // from another thread.
+    static readonly ConcurrentDictionary<VSCSLine, SectorsVolumes.Sector> _pressed = new();
     // Lines to draw as closed, and the closed line whose colour they take.
     static readonly Dictionary<VSCSLine, VSCSLine> _closed = new();
     // The extra buttons among the page's clickspots.
@@ -77,7 +80,6 @@ public static class VscsExtendedSectors
     static ConstructorInfo _newLine = null!;
     static FieldInfo _lineState = null!;
     static FieldInfo _lineSector = null!;
-    static readonly FieldInfo? _linesChanged = typeof(Audio).GetField(nameof(Audio.VSCSLinesChanged), Any);
     static FieldInfo _clickspots = null!;
     static FieldInfo _clickspotId = null!;
     static FieldInfo _clickspotArea = null!;
@@ -184,7 +186,7 @@ public static class VscsExtendedSectors
         _spots.Clear();
         try
         {
-            if (_failed || OzServerMode.Disabled || ExtensionRunning())
+            if (_failed || OzServerMode.Disabled)
                 return lines;
 
             if (_stale || !lines.SequenceEqual(_builtFrom))
@@ -196,7 +198,7 @@ public static class VscsExtendedSectors
 
             // The call is over, or never started.
             foreach (var line in _pressed.Keys.Where(l => l.State == VSCSLineStates.Closed).ToList())
-                _pressed.Remove(line);
+                _pressed.TryRemove(line, out _);
 
             foreach (var extra in _extras)
             {
@@ -250,9 +252,13 @@ public static class VscsExtendedSectors
                     _clickspotLeft.SetValue(spot, Enum.Parse(_clickspotLeft.FieldType, "Null"));
             }
             else if (extra != null)
+            {
                 _pressed[real] = extra.Shown.Sector;
+                real.StateChanged -= CallEnded;
+                real.StateChanged += CallEnded;
+            }
             else
-                _pressed.Remove(real);
+                _pressed.TryRemove(real, out _);
         }
         catch (Exception ex)
         {
@@ -260,11 +266,15 @@ public static class VscsExtendedSectors
         }
     }
 
-    // Whether the VSCS Extension is following vatSys's lines, which it does from when it starts until it
-    // is stopped. Asked each time the page is drawn, as the Extension Host can do either at any time.
-    static bool ExtensionRunning() =>
-        _linesChanged?.GetValue(null) is EventHandler changed
-        && changed.GetInvocationList().Any(h => h.Method.DeclaringType?.FullName == "VSCSExtension.VatSys.VatSysCoordinationProvider");
+    // Forgets which button a call was on as it ends. The page does so too when it is drawn, but the VSCS
+    // Extension can hide it mid-call, and the next call may be made from there.
+    static void CallEnded(object sender, EventArgs e)
+    {
+        if (sender is not VSCSLine { State: VSCSLineStates.Closed } line)
+            return;
+        line.StateChanged -= CallEnded;
+        _pressed.TryRemove(line, out _);
+    }
 
     // __0: the line. __1: the text under its name - its sector's full name, until here.
     static void ButtonText(VSCSLine __0, ref string __1)

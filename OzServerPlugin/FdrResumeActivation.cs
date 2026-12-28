@@ -22,7 +22,10 @@ namespace OzServerPlugin;
 //  - it is not taken into anyone's jurisdiction, even inside this controller's airspace: a tag
 //    nobody holds is picked up by hand.
 //
-// A tag the server has as this controller's own is left to TagResumeRecovery. An FDR vatSys already
+// A tag the server has as this controller's own is left to TagResumeRecovery while that is trying to
+// take it back. If it can't, or was never given it, the flight is activated here like any other, to be
+// picked up by hand: JST355 and JST612 were left pre-active, each side taking them for the other's
+// (ML-BLA_CTR, 28 Dec 2026). An FDR vatSys already
 // has tracked by someone is left alone, as is the position of one with a coupled track.
 //
 // Like TagResumeRecovery this retries for a while: flight plans, routes and the sector grant arrive
@@ -42,6 +45,8 @@ public class FdrResumeActivation
     // and the connect pass only covers the flight plans it has at that moment.
     static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(20);
 
+    // Whether a flight in this controller's name may still be taken back by TagResumeRecovery.
+    readonly Func<string, bool> _tagOutstanding;
     readonly OzServerApiClient _api = new();
     readonly System.Threading.Timer _retryTimer;
     readonly System.Threading.Timer _scanTimer;
@@ -59,8 +64,9 @@ public class FdrResumeActivation
     int _session;
     int _scanning;
 
-    public FdrResumeActivation()
+    public FdrResumeActivation(Func<string, bool> tagOutstanding)
     {
+        _tagOutstanding = tagOutstanding;
         MemoryBreakdown.Track("FdrResumeActivation.pending", () => _pending.Count);
 
         Network.Connected += (_, _) =>
@@ -102,7 +108,7 @@ public class FdrResumeActivation
         _scanTimer = new System.Threading.Timer(_ => _ = ScanAsync(), null, ScanInterval, ScanInterval);
     }
 
-    // The ongoing half: server flights that are activated, not this controller's own tag, and whose
+    // The ongoing half: server flights that are activated, not a tag being taken back, and whose
     // flight plan here is still pre-active - typically one that has just come into view. They go
     // through the same pass as the connect-time ones (Attempt). Queues nothing during the connect
     // pass's own retry window, so the two never overlap.
@@ -164,7 +170,7 @@ public class FdrResumeActivation
                 foreach (var record in records)
                 {
                     if (string.IsNullOrEmpty(record.Callsign) || record.LastSeenAt < cutoff || !IsActivatedState(record.State)
-                        || (myCid != null && record.ControllingCid == myCid)
+                        || (myCid != null && record.ControllingCid == myCid && _tagOutstanding(record.Callsign))
                         || _pending.ContainsKey(record.Callsign))
                         continue;
                     if (!local.TryGetValue(record.Callsign, out var fdr) || fdr.ESTed || fdr.IsTracked)
@@ -226,14 +232,12 @@ public class FdrResumeActivation
                 return;
 
             var records = await _api.GetAllFlightsAsync();
-            var myCid = NetworkIdentity.Current?.Cid;
             var cutoff = ServerClock.UtcNow - MaxRecordAge;
 
             var wanted = records.Where(r =>
                     !string.IsNullOrEmpty(r.Callsign)
                     && r.LastSeenAt >= cutoff
-                    && IsActivatedState(r.State)
-                    && (myCid == null || r.ControllingCid != myCid))
+                    && IsActivatedState(r.State))
                 .ToList();
 
             lock (_gate)
@@ -314,9 +318,14 @@ public class FdrResumeActivation
         var skipped = new List<string>();
         var settled = new List<string>();
         var brought = new List<FDP2.FDR>();
+        var myCid = NetworkIdentity.Current?.Cid;
 
         foreach (var record in wanted)
         {
+            // This controller's own, and still being taken back. Not waited on past the deadline.
+            if (!expired && myCid != null && record.ControllingCid == myCid && _tagOutstanding(record.Callsign))
+                continue;
+
             if (!fdrs.TryGetValue(record.Callsign, out var fdr) || fdr.ParsedRoute.Count == 0)
             {
                 if (expired)

@@ -91,7 +91,21 @@ public class OzServerOwnershipTracker
     public event EventHandler? Refreshed;
     // Callsigns the backend restored to this controller on a reconnect inside the resume window,
     // having confirmed nobody else took them meanwhile. Consumed by TagResumeRecovery.
-    public event EventHandler<IReadOnlyList<string>>? TagsResumed;
+    public event EventHandler<ResumedTags>? TagsResumed;
+
+    public sealed class ResumedTags
+    {
+        public ResumedTags(IReadOnlyList<string> callsigns, IReadOnlyList<string> outside)
+        {
+            Callsigns = callsigns;
+            Outside = outside;
+        }
+
+        public IReadOnlyList<string> Callsigns { get; }
+        // Those of Callsigns whose aircraft is not in a sector this controller holds.
+        public IReadOnlyList<string> Outside { get; }
+    }
+
     // Raised when the set of incoming ("Requested From Me") requests changes, carrying the
     // requests so Plugin can name the sector and the requester in its popup. Polled here so the
     // notification works even if the Sectors window has never been opened.
@@ -291,6 +305,9 @@ public class OzServerOwnershipTracker
     // Callsigns of every controller running the plugin now, this one included, from the last sync.
     // Null until a sync has carried the list, or when the backend does not send one.
     public HashSet<string>? PluginClients { get; private set; }
+
+    // When OzServer last answered a sync, by the clock here.
+    public DateTime LastSyncedAt { get; private set; } = DateTime.MinValue;
 
     public bool IsMine(SectorsVolumes.Sector sector) => _owned.Any(o => o.Equals(sector));
 
@@ -1168,7 +1185,7 @@ public class OzServerOwnershipTracker
             // Queued too, behind RestoreResumedToMmi, to keep that order.
             if (response.Flights.Count > 0)
             {
-                var flights = response.Flights;
+                var flights = new ResumedTags(response.Flights, response.FlightsOutside);
                 DeferOnUiThread(() => TagsResumed?.Invoke(this, flights));
             }
 
@@ -1304,6 +1321,7 @@ public class OzServerOwnershipTracker
             .Where(c => c.Owner != null)
             .ToDictionary(c => c.Name, c => c.Owner!, StringComparer.OrdinalIgnoreCase);
 
+        LastSyncedAt = DateTime.UtcNow;
         PluginClients = sync.PluginClients == null
             ? null
             : new HashSet<string>(sync.PluginClients.Select(c => c.Callsign), StringComparer.OrdinalIgnoreCase);
@@ -1844,6 +1862,35 @@ public class OzServerOwnershipTracker
         }
 
         await RefreshFromServerAsync();
+    }
+
+    // Gives up exactly these sectors, and answers with the ones that went. ReleaseAsync releases
+    // everything a sector covers, which would take the ones this controller chose to keep: MDS covers
+    // MAW - see SectorOfferPrompt.
+    public async Task<IReadOnlyList<SectorsVolumes.Sector>> GiveUpAsync(IReadOnlyList<SectorsVolumes.Sector> sectors)
+    {
+        if (!Network.IsConnected || sectors.Count == 0)
+            return Array.Empty<SectorsVolumes.Sector>();
+
+        var names = sectors.Select(s => s.Name).ToList();
+        MarkReleased(names);
+        try
+        {
+            var response = await _api.CommitAsync(
+                Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), releaseOnly: names);
+            var released = sectors.Where(s => response.Result.Released.Contains(s.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+            UnmarkReleased(names.Where(name => !released.Any(s => s.Name == name)));
+            if (response.Sync != null)
+                await ApplySyncGatedAsync(response.Sync);
+            else
+                await RefreshFromServerAsync();
+            return released;
+        }
+        catch
+        {
+            UnmarkReleased(names);
+            throw;
+        }
     }
 
     // Gives a sector back because its VSCS line stopped transmitting - the mirror of

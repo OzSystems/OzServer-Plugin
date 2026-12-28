@@ -47,6 +47,7 @@ and shown publicly on the live map at [ozserver.org](https://ozserver.org).
 | **Sector requests** | Ask another controller for a sector they own. They accept or reject from their Sectors window; a rejection is reported back to you. |
 | **Conflict prompts** | Claiming airspace someone else holds opens a prompt showing what is owned and by whom, and asks whether to send a request. The uncontested part is yours either way. |
 | **Primary positions** | Log on while someone is covering your position and your client sends them one request for all of it. Nothing moves until they accept. |
+| **Controllers without OzServer** | When someone logs on to a position without the plugin and you have its sectors, a window asks which to give them. Untick any you want to keep. |
 | **Request indicators** | An incoming request flashes the Settings menu, badges the Sectors window, plays vatSys's ATC-message tone, and shades the requested airspace on your scope — yellow incoming, light green outgoing. |
 | **Observers** | An observer claims nothing, and sees the airspace of the controller they are watching. |
 
@@ -58,7 +59,8 @@ and shown publicly on the live map at [ozserver.org](https://ozserver.org).
 | **Transfer preview** | While a sector is staged or requested, the aircraft that would come with it are drawn as ghost jurisdiction. |
 | **Shared flight data** | Flight plans, positions and label data for the aircraft you hold are shared with OzServer, so another controller's scope and the public map agree with yours. |
 | **Handoff window** | Hands the aircraft to whoever holds the sector you pick, extensions included. Your own sectors and offline ones are greyed out. |
-| **VSCS** | Each enroute sector a CTR controller is extending over gets its own hotline and coldline on the Coord page, with who has it underneath. vatSys's own VSCS only: nothing is changed while the VSCS Extension is running. |
+| **VSCS** | Each enroute sector a CTR controller is extending over gets its own hotline and coldline on the Coord page, with who has it underneath. vatSys's own VSCS window only; the VSCS Extension's window is never changed. |
+| **TMA frequencies** | Log on to an approach or departure position and the rest of that TMA's lines are added to the VSCS under your own, idle. Sydney's leave out SY-D_APP and SY-DE_APP, as vatSys holds eight lines. |
 | **TAS check** | A flight you are tracking shows `TAS` in its label, where RAM goes, when it has passed two waypoints more than two minutes early or late on their estimates - a sign that its filed TAS is wrong. |
 | **Couple assist** | Couples an activated flight plan to the radar track with the same callsign when vatSys's own route check will not. |
 | **Shared Arrival Lists** | The Arrival List (`A:YSSY List`) is OzServer's own window in place of vatSys's: every departed flight inbound, with its landing time, type and global ops, in one order for every controller. Anyone can reorder it unless the airport's FMP (`SY_FMP` for YSSY) is online, and then only the FMP can. Two badges above the list show how many controllers have it open (hover for who) and whether the FMP is online. Global ops can be edited from the list by any controller, up to the FDR's 15 characters. |
@@ -140,7 +142,8 @@ update carries on in the background.
 
 A release published while vatSys is open never disturbs the running session. It is downloaded,
 verified, and put in place for the **next vatSys start**, and an **OzServer update** window tells
-you a new version has been found. Its **Restart** button closes vatSys and opens it again for you.
+you a new version has been found. It asks whether to restart
+now: **Yes** closes vatSys and opens it again for you, **No** closes the window.
 
 If a new version ever fails to load, the previous one is still beside it as
 `OzServerPlugin.dll.backup` — close vatSys, delete `OzServerPlugin.dll`, and rename the backup

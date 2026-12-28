@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -26,6 +28,33 @@ public partial class MessageView : VatSysView
         Scroller.ScrollChanged += (_, _) =>
             ScrollBarSlot.Visibility = Scroller.ScrollableHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
+
+    public void SetMessage(string message) => Message.Text = message;
+
+    // One tick box a line under the message, each ticked unless it was here already and is not.
+    public void SetChoices(IReadOnlyList<(string Name, string Text)> choices, Action onChanged)
+    {
+        var unticked = new HashSet<string>(
+            Choices.Children.OfType<CheckBox>().Where(box => box.IsChecked != true).Select(box => (string)box.Tag),
+            StringComparer.OrdinalIgnoreCase);
+        Choices.Children.Clear();
+        foreach (var (name, text) in choices)
+        {
+            var box = new CheckBox
+            {
+                Style = (Style)FindResource("TickBoxStyle"),
+                Content = text,
+                Tag = name,
+                IsChecked = !unticked.Contains(name)
+            };
+            box.Click += (_, _) => UiThread.FromWpf(onChanged);
+            Choices.Children.Add(box);
+        }
+        Choices.Visibility = choices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public IEnumerable<string> TickedChoices() =>
+        Choices.Children.OfType<CheckBox>().Where(box => box.IsChecked == true).Select(box => (string)box.Tag);
 
     // Laid out left to right in the order given, so AddButton(Accept), AddButton(Reject) puts
     // Accept on the left.
